@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BookmarkPlus,
-  Sparkles,
   Plus,
   Trash2,
   Layers,
@@ -38,11 +37,9 @@ interface AssetLibraryPanelProps {
   onSaveCurrentLayerToLibrary: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
   onSaveSelectionToLibrary?: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
   hasActiveSelection?: boolean;
-  onAddAiLibraryItem: (item: AssetLibraryItem) => void;
   onAddUploadedLibraryItem: (item: AssetLibraryItem) => void;
   onUpdateLibraryItem: (id: string, patch: Partial<AssetLibraryItem>) => void;
   onDeleteLibraryItem: (id: string) => void;
-  activePaletteColors: string[];
   projectName: string;
 }
 
@@ -178,62 +175,6 @@ function readAudioAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function generateProceduralElement(
-  prompt: string,
-  category: AssetCategory,
-  size: number,
-  palette: string[]
-): (string | null)[][] {
-  const g = createEmptyGrid(size, size);
-  const c1 = palette[0] || '#facc15';
-  const c2 = palette[1] || '#ef4444';
-  const c3 = palette[2] || '#38bdf8';
-  const mid = Math.floor(size / 2);
-
-  if (category === 'hud' || category === 'ui') {
-    for (let x = 2; x < size - 2; x++) {
-      g[mid - 3][x] = '#0f172a';
-      g[mid + 2][x] = '#0f172a';
-    }
-    for (let y = mid - 2; y <= mid + 1; y++) {
-      for (let x = 3; x < size - 3; x++) {
-        g[y][x] = x < mid + 2 ? c1 : c2;
-      }
-    }
-  } else if (category === 'stage') {
-    for (let y = size - 5; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        g[y][x] = (x + y) % 2 === 0 ? '#334155' : '#1e293b';
-      }
-    }
-    for (let y = 3; y < size - 5; y++) {
-      g[y][mid - 1] = c3;
-      g[y][mid] = c1;
-    }
-  } else if (category === 'character') {
-    for (let y = 4; y < size - 4; y++) {
-      for (let x = mid - 3; x <= mid + 3; x++) {
-        if (Math.hypot(x - mid, y - mid) < 6) {
-          g[y][x] = y < mid ? c2 : c1;
-        }
-      }
-    }
-  } else {
-    const seedOffset = prompt.length % 3;
-    for (let a = 0; a < 16; a++) {
-      const angle = (a / 16) * Math.PI * 2;
-      for (let r = 1; r <= Math.floor(size * 0.36); r++) {
-        const px = Math.round(mid + Math.cos(angle) * r);
-        const py = Math.round(mid + Math.sin(angle) * r);
-        if (px >= 0 && px < size && py >= 0 && py < size) {
-          g[py][px] = r < 3 ? '#ffffff' : (r + seedOffset) % 2 === 0 ? c1 : c3;
-        }
-      }
-    }
-  }
-  return g;
-}
-
 export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
   libraryItems,
   assetFolders,
@@ -242,11 +183,9 @@ export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
   onSaveCurrentLayerToLibrary,
   onSaveSelectionToLibrary,
   hasActiveSelection = false,
-  onAddAiLibraryItem,
   onAddUploadedLibraryItem,
   onUpdateLibraryItem,
   onDeleteLibraryItem,
-  activePaletteColors,
   projectName,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -264,10 +203,6 @@ export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
 
   const [newAssetName, setNewAssetName] = useState<string>('');
   const [newAssetCategory, setNewAssetCategory] = useState<AssetCategory>('character');
-
-  const [aiPrompt, setAiPrompt] = useState<string>('Espada de energía plasma azul');
-  const [aiCategory, setAiCategory] = useState<AssetCategory>('vfx');
-  const [isGenerating, setIsGenerating] = useState<boolean>(false);
 
   const [showNewFolder, setShowNewFolder] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
@@ -359,90 +294,6 @@ export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
       }
     }
     setOriginFilter('all');
-  };
-
-  const handleGenerateAiElement = async () => {
-    if (!aiPrompt.trim()) return;
-    setIsGenerating(true);
-    const size = 24;
-    try {
-      const res = await fetch('/api/ai/element-generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: aiPrompt,
-          category: aiCategory,
-          size,
-          palette: activePaletteColors,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data.pixels)) {
-        throw new Error(data.error || 'Fallback procedural');
-      }
-
-      const grid = createEmptyGrid(size, size);
-      const palSet = new Set<string>();
-      for (const p of data.pixels) {
-        if (p.x >= 0 && p.x < size && p.y >= 0 && p.y < size && p.color) {
-          grid[p.y][p.x] = p.color;
-          if (palSet.size < 12) palSet.add(p.color);
-        }
-      }
-
-      onAddAiLibraryItem({
-        id: `lib-ai-${Date.now()}`,
-        name: data.name || aiPrompt.slice(0, 22),
-        category: data.category || aiCategory,
-        origin: 'ai',
-        width: size,
-        height: size,
-        pixels: grid,
-        createdAt: new Date().toLocaleDateString('es-ES'),
-        description: data.description || aiPrompt,
-        folder: folderFilter !== 'all' ? folderFilter : 'Generados IA',
-        tags: [aiCategory, 'ia'],
-        favorite: false,
-        metadata: {
-          author: 'IA Contextual',
-          createdAt: new Date().toISOString().slice(0, 10),
-          palette: Array.from(palSet),
-          resolution: `${size}x${size}`,
-          sourceProject: projectName,
-        },
-      });
-      setOriginFilter('all');
-    } catch {
-      const fallbackGrid = generateProceduralElement(
-        aiPrompt,
-        aiCategory,
-        size,
-        activePaletteColors
-      );
-      onAddAiLibraryItem({
-        id: `lib-ai-${Date.now()}`,
-        name: aiPrompt.slice(0, 22),
-        category: aiCategory,
-        origin: 'ai',
-        width: size,
-        height: size,
-        pixels: fallbackGrid,
-        createdAt: new Date().toLocaleDateString('es-ES'),
-        description: `Elemento IA (${aiCategory})`,
-        folder: folderFilter !== 'all' ? folderFilter : 'Generados IA',
-        tags: [aiCategory, 'ia'],
-        favorite: false,
-        metadata: {
-          author: 'Motor Pixel Local',
-          createdAt: new Date().toISOString().slice(0, 10),
-          palette: activePaletteColors.slice(0, 6),
-          resolution: `${size}x${size}`,
-          sourceProject: projectName,
-        },
-      });
-    } finally {
-      setIsGenerating(false);
-    }
   };
 
   const filteredItems = libraryItems.filter((item) => {
@@ -655,56 +506,7 @@ export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
         </div>
       </div>
 
-      {/* 3. Quick AI Asset Generator */}
-      <div
-        className="p-2 rounded-xl border flex flex-col gap-1.5"
-        style={{
-          backgroundColor: 'color-mix(in srgb, #6366f1 10%, var(--studio-bg-card))',
-          borderColor: 'color-mix(in srgb, #6366f1 35%, var(--studio-border))',
-        }}
-      >
-        <div className="flex items-center gap-1">
-          <input
-            type="text"
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder="Prompt recurso IA..."
-            className="flex-1 min-w-0 rounded-lg border px-2 py-1 text-xs focus:outline-none"
-            style={{
-              backgroundColor: 'var(--studio-bg-elevated)',
-              borderColor: 'var(--studio-border-strong)',
-              color: 'var(--studio-text)',
-            }}
-          />
-          <select
-            value={aiCategory}
-            onChange={(e) => setAiCategory(e.target.value as AssetCategory)}
-            className="rounded-lg border px-1.5 py-1 text-[10px] font-mono"
-            style={{
-              backgroundColor: 'var(--studio-bg-elevated)',
-              borderColor: 'var(--studio-border-strong)',
-              color: 'var(--studio-text)',
-            }}
-          >
-            {ASSET_CATEGORIES.filter((c) => c.id !== 'sounds').map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.short}
-              </option>
-            ))}
-          </select>
-        </div>
-        <button
-          type="button"
-          onClick={handleGenerateAiElement}
-          disabled={isGenerating}
-          className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
-        >
-          <Sparkles className="w-3 h-3" />
-          <span>{isGenerating ? 'Generando...' : 'Generar Recurso IA para Browser'}</span>
-        </button>
-      </div>
-
-      {/* 4. Search, Folders, Favorites, Origin & 9 Categories */}
+      {/* 3. Search, Folders, Favorites, Origin & 9 Categories */}
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-1">
           <span className="text-[10px] font-mono uppercase font-semibold flex items-center gap-1" style={{ color: 'var(--studio-text-muted)' }}>
@@ -816,12 +618,11 @@ export const AssetLibraryPanel: React.FC<AssetLibraryPanelProps> = ({
         </div>
 
         {/* Origin Filter */}
-        <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
+        <div className="grid grid-cols-3 gap-1 text-[10px] font-mono">
           {(
             [
               { id: 'all', label: 'Todos' },
               { id: 'user', label: 'Míos' },
-              { id: 'ai', label: 'IA' },
               { id: 'preset', label: 'Presets' },
             ] as const
           ).map((tab) => (

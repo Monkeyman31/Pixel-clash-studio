@@ -45,8 +45,8 @@ import {
   CanvasGuide,
   CombatFxConfig,
   DitherConfig,
-  DummyOpponent,
   DummiePose,
+  DummyOpponent,
   EraserToolOptions,
   EyedropperConfig,
   Frame,
@@ -179,14 +179,6 @@ import {
   sampleEyedropperAt,
 } from '../utils/eyedropperEngine';
 import {
-  computeDummieVolumes25D,
-  getEffectivePoseJoints,
-  getJointAnchorColor,
-  getJointAnchorLabel,
-  getJointAnchorVisualState,
-  moveDummieJointWithAnchors,
-} from '../utils/dummieRigEngine';
-import {
   DEFAULT_BUCKET_OPTIONS,
   DEFAULT_ERASER_OPTIONS,
   DEFAULT_GRADIENT_CONFIG,
@@ -251,6 +243,8 @@ import {
   isLayerTiled,
   registerTiledStore,
 } from '../utils/tiledImageEngine';
+import { DummieSvgRenderer } from './DummieSvgRenderer';
+import { projectDummie25D } from '../utils/dummie25dEngine';
 
 interface CanvasViewportProps {
   width: number;
@@ -383,9 +377,6 @@ interface CanvasViewportProps {
   activePaletteColors?: string[];
   colorHistory?: string[];
   onSampledColorUpdate?: (sample: SampledColorInfo | null) => void;
-  // Intelligent 2D Pose Dummie Overlay
-  dummiePose?: DummiePose | null;
-  onChangeDummiePose?: (next: DummiePose) => void;
   // Camera Shake & Camera Keyframes
   cameraShake?: CameraShakeConfig;
   cameraKeyframes?: CameraKeyframe[];
@@ -443,6 +434,8 @@ interface CanvasViewportProps {
   tilesets?: TilesetCollection[];
   onChangeTileToolConfig?: (next: TileToolConfig) => void;
   onCommitTileLayerEdit?: (pixels: (string | null)[][], tileMapData: Record<string, string>) => void;
+  // Dummie 2.5D Canvas Reference Overlay
+  dummiePose?: DummiePose | null;
 }
 
 const HITBOX_RENDER_STYLES: Record<HitboxType, { stroke: string; fill: string; label: string }> = {
@@ -564,8 +557,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   activePaletteColors = [],
   colorHistory = [],
   onSampledColorUpdate,
-  dummiePose = null,
-  onChangeDummiePose,
   cameraShake,
   cameraKeyframes = [],
   cameraShakeTestNonce = 0,
@@ -616,6 +607,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   tilesets = [],
   onChangeTileToolConfig,
   onCommitTileLayerEdit,
+  dummiePose = null,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasBoxRef = useRef<HTMLDivElement>(null);
@@ -1530,9 +1522,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const effEyedropperConfig = eyedropperConfig || DEFAULT_EYEDROPPER_CONFIG;
   const [hoveredSample, setHoveredSample] = useState<SampledColorInfo | null>(null);
   const [eyedropperScreenPos, setEyedropperScreenPos] = useState<{ x: number; y: number } | null>(null);
-
-  // Live Canvas Dummie Joint Drag State
-  const [draggingDummieJointId, setDraggingDummieJointId] = useState<string | null>(null);
 
   // Real-Time Playable Combat Test Mode State
   const combatKeysRef = useRef<Record<string, boolean>>({});
@@ -8890,202 +8879,36 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             }}
           />
 
-          {/* Interactive 2.5D Volumetric Pose Dummie SVG Overlay directly over Sprite */}
-          {dummiePose &&
-            dummiePose.overlayMode === 'canvas' &&
-            onChangeDummiePose &&
+          {/* 2.5D Dummie Canvas Reference Overlay (non-blocking guide over active sprite) */}
+          {dummiePose?.display?.overlayOnCanvas &&
             (() => {
-              const perspForDummie = guidesConfig.perspective;
-              const canvasDims = { width, height };
-              const joints = getEffectivePoseJoints(dummiePose, perspForDummie, canvasDims);
-              const jointMap = new Map(joints.map((j) => [j.id, j]));
-              const totalW = width * zoom;
-              const totalH = height * zoom;
-              const toPx = (j: { x: number; y: number }) => ({
-                x: (j.x * width * dummiePose.canvasScale + dummiePose.canvasX) * zoom,
-                y: (j.y * height * dummiePose.canvasScale + dummiePose.canvasY) * zoom,
+              const cw = Math.max(1, Math.round(width * zoom));
+              const ch = Math.max(1, Math.round(height * zoom));
+              const proj = projectDummie25D(dummiePose);
+              const unitPx =
+                (ch * (dummiePose.display.canvasScale || 0.85)) /
+                Math.max(0.25, proj.bounds.height);
+              const cx = cw * (dummiePose.display.canvasOffsetX ?? 0.5);
+              const cy = ch * (dummiePose.display.canvasOffsetY ?? 0.52);
+              const toCanvasScreen = (x: number, y: number) => ({
+                x: cx + (x - proj.bounds.centerX) * unitPx,
+                y: cy + (y - proj.bounds.centerY) * unitPx,
               });
-              const pelvis = jointMap.get('pelvis');
-              const pelvisPx = pelvis ? toPx(pelvis) : { x: totalW / 2, y: totalH / 2 };
-
-              const dispMode =
-                dummiePose.modifiers.displayMode ||
-                (dummiePose.modifiers.skeletonMode ? 'joints_only' : 'joints_and_volumes');
-              const showVols = dispMode !== 'joints_only';
-              const showJts = dispMode === 'joints_only' || dispMode === 'joints_and_volumes';
-              const isSolidSil = dispMode === 'solid_silhouette';
-              const isSimpleSil = dispMode === 'simple_silhouette';
-              const rigW = totalW * dummiePose.canvasScale;
-              const rigH = totalH * dummiePose.canvasScale;
-              const offX = dummiePose.canvasX * zoom;
-              const offY = dummiePose.canvasY * zoom;
-              const volumes = showVols
-                ? computeDummieVolumes25D(dummiePose, rigW, rigH, perspForDummie, canvasDims)
-                : [];
-
               return (
                 <svg
-                  className="absolute inset-0 w-full h-full z-20"
-                  viewBox={`0 0 ${totalW} ${totalH}`}
-                  style={{ opacity: dummiePose.overlayOpacity }}
-                  onPointerMove={(e) => {
-                    if (!draggingDummieJointId) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const nx = Math.max(0.02, Math.min(0.98, ((e.clientX - rect.left) / zoom - dummiePose.canvasX) / (width * dummiePose.canvasScale)));
-                    const ny = Math.max(0.02, Math.min(0.98, ((e.clientY - rect.top) / zoom - dummiePose.canvasY) / (height * dummiePose.canvasScale)));
-                    onChangeDummiePose(
-                      moveDummieJointWithAnchors(dummiePose, draggingDummieJointId, nx, ny, {
-                        altBypass: e.altKey,
-                      })
-                    );
-                  }}
-                  onPointerUp={() => setDraggingDummieJointId(null)}
-                  onPointerLeave={() => setDraggingDummieJointId(null)}
+                  width={cw}
+                  height={ch}
+                  viewBox={`0 0 ${cw} ${ch}`}
+                  className="pointer-events-none absolute inset-0"
+                  style={{ opacity: dummiePose.display.overlayOpacity ?? 0.65 }}
                 >
-                  {dummiePose.modifiers.showBalanceLine && (
-                    <line
-                      x1={pelvisPx.x}
-                      y1={0}
-                      x2={pelvisPx.x}
-                      y2={totalH}
-                      stroke="#fbbf24"
-                      strokeDasharray="4 4"
-                      strokeWidth={1.2}
-                      opacity={0.7}
-                    />
-                  )}
-                  {showVols && (
-                    <g transform={`translate(${offX}, ${offY})`}>
-                      {volumes.map((shape) => {
-                        const fillCol = isSolidSil
-                          ? dummiePose.overlayColor || '#38bdf8'
-                          : isSimpleSil
-                          ? 'rgba(56,189,248,0.14)'
-                          : shape.fill;
-                        const strokeCol = isSolidSil ? dummiePose.overlayColor || '#38bdf8' : shape.stroke;
-                        const strokeW = isSimpleSil ? 1.8 : 1.2;
-
-                        if (shape.kind === 'box' && shape.faces) {
-                          return (
-                            <g key={shape.id}>
-                              {shape.faces.map((f) => (
-                                <polygon
-                                  key={f.id}
-                                  points={f.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-                                  fill={isSolidSil ? dummiePose.overlayColor || '#38bdf8' : isSimpleSil ? 'rgba(56,189,248,0.12)' : f.fill}
-                                  stroke={strokeCol}
-                                  strokeWidth={strokeW}
-                                  strokeLinejoin="round"
-                                  opacity={isSolidSil ? 0.85 : 0.9}
-                                />
-                              ))}
-                            </g>
-                          );
-                        }
-                        if (shape.kind === 'sphere' && shape.cx !== undefined && shape.cy !== undefined && shape.rx) {
-                          const yawShift = Math.sin(((shape.yawDeg || 0) * Math.PI) / 180) * shape.rx * 0.65;
-                          const pitchShift = Math.sin(((shape.pitchDeg || 0) * Math.PI) / 180) * (shape.ry || shape.rx) * 0.5;
-                          return (
-                            <g key={shape.id}>
-                              <ellipse
-                                cx={shape.cx}
-                                cy={shape.cy}
-                                rx={shape.rx}
-                                ry={shape.ry || shape.rx}
-                                fill={fillCol}
-                                stroke={strokeCol}
-                                strokeWidth={1.5}
-                                opacity={isSolidSil ? 0.88 : 1}
-                              />
-                              {!isSolidSil && (
-                                <>
-                                  <line
-                                    x1={shape.cx - shape.rx * 0.88}
-                                    y1={shape.cy + pitchShift}
-                                    x2={shape.cx + shape.rx * 0.88}
-                                    y2={shape.cy + pitchShift}
-                                    stroke="#fbbf24"
-                                    strokeWidth={1.1}
-                                  />
-                                  <line
-                                    x1={shape.cx + yawShift}
-                                    y1={shape.cy - (shape.ry || shape.rx) * 0.85}
-                                    x2={shape.cx + yawShift}
-                                    y2={shape.cy + (shape.ry || shape.rx) * 0.85}
-                                    stroke="#fbbf24"
-                                    strokeWidth={1.1}
-                                  />
-                                </>
-                              )}
-                            </g>
-                          );
-                        }
-                        if (shape.polyPoints && shape.polyPoints.length > 0) {
-                          return (
-                            <polygon
-                              key={shape.id}
-                              points={shape.polyPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-                              fill={fillCol}
-                              stroke={strokeCol}
-                              strokeWidth={strokeW}
-                              strokeLinejoin="round"
-                              opacity={isSolidSil ? 0.85 : 0.92}
-                            />
-                          );
-                        }
-                        return null;
-                      })}
-                    </g>
-                  )}
-                  {(showJts || isSimpleSil || dummiePose.rigViewEnabled) &&
-                    joints.map((j) => {
-                      if (!j.parentId) return null;
-                      const parent = jointMap.get(j.parentId);
-                      if (!parent) return null;
-                      const p1 = toPx(parent);
-                      const p2 = toPx(j);
-                      const vState = getJointAnchorVisualState(j);
-                      return (
-                        <line
-                          key={`bone-${j.id}`}
-                          x1={p1.x}
-                          y1={p1.y}
-                          x2={p2.x}
-                          y2={p2.y}
-                          stroke={dummiePose.rigViewEnabled ? getJointAnchorColor(vState) : dummiePose.overlayColor || '#38bdf8'}
-                          strokeWidth={Math.max(1.8, (dummiePose.lineWidth || 2.5) * (zoom * 0.12))}
-                          strokeDasharray={vState === 'independent' ? '5 4' : vState === 'partial' ? '8 3' : undefined}
-                          strokeLinecap="round"
-                          opacity={isSimpleSil ? 0.4 : 0.88}
-                        />
-                      );
-                    })}
-                  {(showJts || dummiePose.rigViewEnabled) &&
-                    joints.map((j) => {
-                      const p = toPx(j);
-                      const isDrag = draggingDummieJointId === j.id;
-                      const vState = getJointAnchorVisualState(j);
-                      const handleColor = getJointAnchorColor(vState);
-                      return (
-                        <g key={`joint-${j.id}`}>
-                          <circle
-                            cx={p.x}
-                            cy={p.y}
-                            r={isDrag ? 7 : 5}
-                            fill={isDrag ? '#fbbf24' : handleColor}
-                            stroke={isDrag ? '#fff' : '#090d16'}
-                            strokeWidth={1.8}
-                            className="cursor-grab active:cursor-grabbing"
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              if (!j.locked) setDraggingDummieJointId(j.id);
-                            }}
-                          >
-                            <title>{`${j.label} · ${getJointAnchorLabel(vState)} (Alt + arrastrar = desanclaje temporal)`}</title>
-                          </circle>
-                        </g>
-                      );
-                    })}
+                  <DummieSvgRenderer
+                    pose={dummiePose}
+                    projection={proj}
+                    toScreen={toCanvasScreen}
+                    unitScalePx={unitPx}
+                    interactive={false}
+                  />
                 </svg>
               );
             })()}

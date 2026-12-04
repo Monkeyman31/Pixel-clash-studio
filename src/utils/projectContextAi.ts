@@ -712,9 +712,11 @@ export function buildPhaseOneAnalysis(params: {
   customOutlinePx?: number;
   customPalette?: string[];
   sourceLabel?: string;
+  detectedCharacter?: string;
+  fidelityLabel?: string;
   aiOverride?: Partial<AiPhaseOneAnalysis> | null;
 }): AiPhaseOneAnalysis {
-  const { projectAnalysis, refAnalysis, styleMode, targetProfileId, customStyleName, customOutlinePx, customPalette, sourceLabel, aiOverride } = params;
+  const { projectAnalysis, refAnalysis, styleMode, targetProfileId, customStyleName, customOutlinePx, customPalette, sourceLabel, detectedCharacter, fidelityLabel, aiOverride } = params;
   const activeAnalysis = refAnalysis || projectAnalysis;
   const resolvedProfileId =
     styleMode === 'keep'
@@ -738,6 +740,10 @@ export function buildPhaseOneAnalysis(params: {
       ? projectAnalysis.visualStyle
       : profile.name);
 
+  const fallbackCharSummary = projectAnalysis.characterBounds
+    ? `Silueta activa (${projectAnalysis.characterBounds.w}×${projectAnalysis.characterBounds.h}px · ${projectAnalysis.uniqueColors} col.)`
+    : 'Sin personaje detectado aún en lienzo';
+
   return {
     detectedStyle,
     profileId: resolvedProfileId,
@@ -759,6 +765,8 @@ export function buildPhaseOneAnalysis(params: {
     sourceLabel: sourceLabel || (refAnalysis ? 'Proyecto + Referencia Visual' : 'Contexto de Proyecto'),
     analyzedByAi: Boolean(aiOverride),
     analyzedAt: Date.now(),
+    detectedCharacter: aiOverride?.detectedCharacter || detectedCharacter || fallbackCharSummary,
+    fidelityLabel: aiOverride?.fidelityLabel || fidelityLabel,
   };
 }
 
@@ -1257,6 +1265,8 @@ export function buildExplainableAiReport(params: {
   customPalette?: string[];
   preserveConstraints?: AiPreserveConstraints;
   phase1Analysis?: AiPhaseOneAnalysis | null;
+  detectedCharacter?: string;
+  fidelityLabel?: string;
   decisionsTaken?: string[];
 }): AiExplanationReport {
   const resolvedProfileId =
@@ -1333,6 +1343,8 @@ export function buildExplainableAiReport(params: {
     poseFidelity: params.poseFidelity,
     detectedPose: params.phase1Analysis?.detectedPose || params.contextAnalysis.detectedPose,
     perspective: params.phase1Analysis?.perspective || params.contextAnalysis.perspective,
+    detectedCharacter: params.detectedCharacter || params.phase1Analysis?.detectedCharacter,
+    fidelityLabel: params.fidelityLabel || params.phase1Analysis?.fidelityLabel,
     appliedRestrictions,
     decisionsTaken: params.decisionsTaken && params.decisionsTaken.length > 0 ? params.decisionsTaken : defaultDecisions,
     validationStats: params.validationStats,
@@ -1815,6 +1827,7 @@ export function createDefaultAiGenerationStats(): AiGenerationStatsSnapshot {
       poses: 0,
       animaciones: 0,
       inbetweens: 0,
+      transferencia: 0,
       fx: 0,
       escenarios: 0,
       hud: 0,

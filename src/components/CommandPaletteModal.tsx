@@ -7,7 +7,6 @@ import {
   Play,
   Search,
   Sliders,
-  Sparkles,
   Wrench,
   X,
   Image as ImageIcon,
@@ -51,7 +50,6 @@ const CATEGORY_TABS: ('Todo' | UniversalSearchCategory | 'Macros')[] = [
   'Animación',
   'Filtros y Ajustes',
   'Dithering',
-  'IA',
   'Referencias',
   'Simetría',
   'Interfaz',
@@ -72,8 +70,6 @@ function getCategoryIcon(cat: PaletteEntry['category']) {
       return Palette;
     case 'Dithering':
       return Layers;
-    case 'IA':
-      return Sparkles;
     case 'Referencias':
       return ImageIcon;
     case 'Simetría':
@@ -164,8 +160,6 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         category:
           b.id.startsWith('tool.')
             ? 'Herramientas'
-            : b.category === 'IA'
-            ? 'IA'
             : b.id.includes('ui_edit') || b.id.includes('workspace') || b.id.includes('compact')
             ? 'Interfaz'
             : 'Atajos',

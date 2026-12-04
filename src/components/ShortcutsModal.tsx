@@ -54,7 +54,6 @@ const CATEGORIES: ('Todas' | ShortcutCategory)[] = [
   'Animación',
   'Pixel Art',
   'Vectores',
-  'IA',
   'Fighting Game',
 ];
 

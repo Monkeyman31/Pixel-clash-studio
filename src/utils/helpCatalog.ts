@@ -6,11 +6,12 @@ export type HelpCategory =
   | 'Dibujo y Simetría'
   | 'Capas y Transformación'
   | 'Animación y Combate'
-  | 'Referencias e IA'
+  | 'Referencias'
   | 'Interfaz y Proyecto';
 
 export type HelpDemoType =
   | 'pixel_draw'
+  | 'lasso'
   | 'symmetry'
   | 'transform_rotate'
   | 'layers_blend'
@@ -19,9 +20,7 @@ export type HelpDemoType =
   | 'timeline_anim'
   | 'references_board'
   | 'eyedropper_loupe'
-  | 'dummie_pose'
-  | 'workspace_ui'
-  | 'ai_gen';
+  | 'workspace_ui';
 
 export interface HelpCatalogItem {
   id: string; // matches data-help-id="..."
@@ -39,6 +38,11 @@ export interface HelpCatalogItem {
   description: string;
   useCases: string[];
   demoType: HelpDemoType;
+  chapters?: {
+    id: string;
+    title: string;
+    caption: string;
+  }[];
   panelId?: RightPanelId;
   toolId?: ToolType;
   actionId?:
@@ -340,14 +344,15 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
     name: 'Lazo de Selección Libre',
     category: 'Herramientas',
     location: 'Barra de Herramientas · Selección',
-    howToAccess: 'Pulsa Q y rodea con el cursor la silueta exacta que deseas seleccionar.',
+    howToAccess: 'Pulsa Q, rodea con el cursor la silueta exacta y cierra el trazo en el punto inicial.',
     hotkey: 'Q',
-    description: 'Permite dibujar contornos de selección orgánicos a mano alzada alrededor de partes complejas del personaje.',
+    description: 'Permite dibujar contornos orgánicos o poligonales alrededor de una parte exacta del personaje (brazo, cabeza, efecto o accesorio) sin afectar al resto del sprite.',
     useCases: [
-      'Seleccionar una extremidad en diagonal sin tocar el torso.',
-      'Aislar partículas o cabello para animarlos aparte.',
+      'Cómo se usa: 1) Pulsa Q o elige Lazo (Libre, Poligonal o Magnético).',
+      '2) Arrastra rodeando una extremidad o parte en diagonal sin tocar el torso.',
+      '3) Al soltar se cierra la selección para mover, rotar (Ctrl+T) o aislar esa parte.',
     ],
-    demoType: 'pixel_draw',
+    demoType: 'lasso',
     toolId: 'lasso',
     panelId: 'toolbar',
   },
@@ -460,7 +465,13 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
     description: 'Organización jerárquica con 16 modos de fusión, Opacidad y Fill independientes, carpetas anidadas, máscaras de capa, capas globales compartidas entre frames y etiquetas de color.',
     useCases: [
       'Separar lineart, sombras (Multiplicar) y brillos (Trama/Color Dodge).',
-      'Usar Capas Globales para fondos o accesorios que permanecen en todos los frames.',
+      'Usar Máscaras para ocultar píxeles sin destruir el dibujo original.',
+      'Organizar animaciones sincronizando capas por fotograma o globales.',
+    ],
+    chapters: [
+      { id: 'groups', title: '1. Grupos', caption: 'Agrupa lineart, color y sombras en carpetas con opacidad compartida.' },
+      { id: 'masks', title: '2. Máscaras', caption: 'Recorta u oculta partes de la capa de forma no destructiva.' },
+      { id: 'anim', title: '3. Animaciones', caption: 'Cada capa conserva su contenido por fotograma o de forma global.' },
     ],
     demoType: 'layers_blend',
     panelId: 'layers',
@@ -468,7 +479,7 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
   {
     id: 'panel.references',
     name: 'Mesa Infinita de Referencias',
-    category: 'Referencias e IA',
+    category: 'Referencias',
     location: 'Dock lateral derecho · Mini panel Referencias',
     howToAccess: 'Haz clic en el icono de imagen (Ref) en la barra de mini paneles o carga imágenes PNG/JPG.',
     hotkey: 'Panel Ref',
@@ -482,33 +493,19 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
   },
   {
     id: 'panel.dummie',
-    name: 'Dummie 2D & Poses Articuladas',
-    category: 'Referencias e IA',
-    location: 'Dock lateral / Paneles > Dummie 2D',
-    howToAccess: 'Activa el panel Dummie desde Interfaz o desde Referencias.',
+    name: 'Dummie 2.5D & Transferencia de Poses',
+    category: 'Referencias',
+    location: 'Dock lateral derecho · Mini panel Dummie',
+    searchKeywords: 'dummie maniqui 2.5d pose escorzo gravedad silueta boceto referencia movimiento transferir',
+    howToAccess: 'Pulsa Ctrl+Alt+D o haz clic en el icono de Maniquí (Dummie) en la barra lateral.',
     hotkey: 'Ctrl+Alt+D',
-    description: 'Maniquí anatómico articulado independiente con 9 tipos de cuerpo (masculino, femenino, chibi, anime, cuadrúpedo, dragón, etc.) para guiar poses de combate.',
+    description: 'Maniquí 2.5D articulado con vista 3/4 predeterminada, volúmenes (cajas, cilindros, esferas), anclaje Total/Parcial/Libre, escorzo, Centro de Gravedad, Modo Silueta, importador de GIF/Spritesheet/PNG con Modo Boceto y transferencia no destructiva al personaje.',
     useCases: [
-      'Probar poses de patada alta o guardia antes de dibujar píxeles.',
-      'Superponer silueta semitransparente encima del lienzo como guía.',
+      'Posar rápidamente en 3/4 con escorzo, rotación simplificada X/Y/Z y profundidad Adelante/Atrás.',
+      'Importar un GIF o Spritesheet, corregir puntos manualmente o bocetar y transferir la pose al personaje.',
     ],
-    demoType: 'dummie_pose',
+    demoType: 'references_board',
     panelId: 'dummie',
-  },
-  {
-    id: 'panel.ai',
-    name: 'Suite IA Contextual',
-    category: 'Referencias e IA',
-    location: 'Dock lateral derecho · Mini panel IA',
-    howToAccess: 'Pulsa Ctrl+Alt+A o abre el panel IA en el lateral.',
-    hotkey: 'Ctrl+Alt+A',
-    description: 'Genera VFX, escenarios, HUD o convierte imágenes a pixel art respetando automáticamente la paleta, escala y estilo de tu proyecto sin sobrescribir capas existentes.',
-    useCases: [
-      'Crear explosiones o auras con la misma paleta del personaje.',
-      'Convertir una referencia o boceto a sprite limpio en una capa separada.',
-    ],
-    demoType: 'ai_gen',
-    panelId: 'ai',
   },
   {
     id: 'panel.timeline',
@@ -812,7 +809,7 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
   {
     id: 'tool.move_reference',
     name: 'Subherramienta Mover Referencia',
-    category: 'Referencias e IA',
+    category: 'Referencias',
     location: 'Barra de Herramientas > Mover (V) > Submenú > Mover Referencia',
     locationHierarchy: ['Herramientas', 'Mover (V)', 'Mover Referencia'],
     panelLocation: 'Barra de Herramientas (botón Mover)',
@@ -832,7 +829,7 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
   {
     id: 'panel.pureref',
     name: 'Modo PureRef (Mesa de Referencias en Cámara)',
-    category: 'Referencias e IA',
+    category: 'Referencias',
     location: 'Barra Superior del Lienzo (Modo PureRef) · Panel Referencias',
     locationHierarchy: ['Paneles', 'Referencias', 'Modo PureRef en Cámara'],
     panelLocation: 'Panel Referencias y barra superior del Lienzo',
@@ -867,6 +864,95 @@ export const HELP_CATALOG_ITEMS: HelpCatalogItem[] = [
     demoType: 'vector_curve',
     toolId: 'line',
     panelId: 'vector_editor',
+  },
+  {
+    id: 'panel.ref_analysis',
+    name: 'Sistema Avanzado de Análisis de Referencias',
+    category: 'Referencias',
+    location: 'Paneles Laterales > Análisis Ref (o Dummie 2.5D > pestaña Análisis)',
+    locationHierarchy: ['Paneles', 'Referencias', 'Análisis de Referencias'],
+    panelLocation: 'Panel Análisis Ref / Dummie 2.5D (Análisis)',
+    controlsLocation: 'Preparación (Detectar Auto, Detectar por Silueta, Cajas Libres, Bloqueo, Snap, Zoom 25%-1600%, Timeline GIF), Vista de Análisis y Capas Editables',
+    searchKeywords: 'analisis referencias spritesheet irregular silueta detectar automatico cajas libres bloqueo snap transparencia zoom paneo boceto anatomia volumenes dummie',
+    howToAccess: 'Abre el panel "Análisis Ref" o entra en la pestaña "Análisis" dentro de Dummie 2.5D.',
+    hotkey: 'F1',
+    description: 'Prepara spritesheets regulares o irregulares mediante detección automática, detección por silueta, cajas libres independientes con bloqueo, ajuste píxel a píxel, snap a límites/transparencia/cuadrícula y zoom 25%-1600% con paneo; además analiza GIF/secuencias con volúmenes geométricos, etiquetado manual y capas editables.',
+    useCases: [
+      'Separar spritesheets irregulares de combate, FX o proyectiles combinando Detectar por Silueta, cajas manuales y bloqueo de recortes correctos.',
+      'Etiquetar manualmente extremidades u objetos y enviar Silueta, Centro de Gravedad, Volúmenes, Articulaciones y Notas como capas editables al proyecto.',
+    ],
+    demoType: 'references_board',
+    panelId: 'ref_analysis',
+  },
+  {
+    id: 'panel.motion_transfer',
+    name: 'Transferencia de Movimiento (Movimiento → Dummie → Personaje)',
+    category: 'Animación y Combate',
+    location: 'Paneles Laterales > Motion Transfer (o Menú Animación > Transferencia de Movimiento)',
+    locationHierarchy: ['Paneles', 'Animación', 'Transferencia de Movimiento'],
+    panelLocation: 'Panel Transferencia de Movimiento / Dummie 2.5D (Motion)',
+    controlsLocation: 'Origen (GIF/WebP/Sheet/Secuencia), Personaje seleccionado, Modos Libre/Adaptada/Exacta, Vista 3 Etapas y Generar Frames Nuevos',
+    searchKeywords: 'transferencia movimiento motion transfer gif spritesheet dummie personaje seleccionada adaptada exacta contactos suelo velocidad cog',
+    howToAccess: 'Abre el panel "Motion Transfer" o ve a Menú Animación > Transferencia de Movimiento.',
+    hotkey: 'F1',
+    description: 'Analiza poses clave, tiempo, desplazamiento, centro de gravedad, contactos con el suelo y velocidad de una animación de referencia para transferir el movimiento paso a paso al personaje seleccionado mediante el Dummie 2.5D, creando fotogramas nuevos sin sobrescribir ni generar arte aleatorio.',
+    useCases: [
+      'Aplicar un ciclo de carrera o ataque de un GIF de referencia a tu personaje existente en el lienzo.',
+      'Elegir modo Exacta para respetar el timing original o Adaptada para mantener proporciones del sprite.',
+    ],
+    demoType: 'timeline_anim',
+    panelId: 'motion_transfer',
+  },
+  {
+    id: 'panel.inbetweens',
+    name: 'Inbetweens Profesionales (Pose A → Frames → Pose B)',
+    category: 'Animación y Combate',
+    location: 'Paneles Laterales > Inbetweens (o Menú Animación > Inbetweens Profesionales)',
+    locationHierarchy: ['Paneles', 'Animación', 'Inbetweens Pro'],
+    panelLocation: 'Panel Inbetweens / Dummie 2.5D (Inbetw)',
+    controlsLocation: 'Captura Pose A/B, 1/2/4/Personalizado, Curva (Velocidad/Aceleración/Desaceleración/Rebote/Peso), Edición Manual y Timeline',
+    searchKeywords: 'inbetweens interpolacion pose a pose b velocidad aceleracion desaceleracion rebote peso frames editables timeline',
+    howToAccess: 'Abre el panel "Inbetweens" o ve a Menú Animación > Inbetweens Profesionales.',
+    hotkey: 'F1',
+    description: 'Genera fotogramas intermedios editables entre una Pose A y una Pose B controlando velocidad, aceleración, desaceleración, rebote y peso físico. Cada frame generado puede ajustarse hueso a hueso o enviarse al visor Dummie 2.5D antes de insertarlo de forma no destructiva en la línea de tiempo.',
+    useCases: [
+      'Suavizar transiciones de golpe con desaceleración y rebote elástico al final del movimiento.',
+      'Editar manualmente cualquier frame intermedio generado sin bloqueos antes de insertarlo en el timeline.',
+    ],
+    demoType: 'timeline_anim',
+    panelId: 'inbetweens',
+  },
+  {
+    id: 'panel.hud_studio',
+    name: 'Estilo y Asistente HUD',
+    category: 'Interfaz y Proyecto',
+    location: 'Panel Derecho → Estilo y HUD',
+    searchKeywords: 'estilo hud barra vida poder retrato menu kof street fighter garou skullgirls',
+    howToAccess: 'Abre Estilo y HUD o entra desde Modo HUD/UI.',
+    hotkey: '—',
+    description: 'Pregunta explícitamente qué estilo usar (Proyecto, Referencia Externa PNG/WEBP/GIF/JPG o presets arcade, o Personalizado) y genera barras, retratos, menús y pantallas de selección en capas editables.',
+    useCases: [
+      'Detectar paleta, outline y sombreado de tus personajes sin asumir estilos fijos.',
+      'Extraer rasgos HUD (marcos, medidores, temporizador, ornamentos) de una referencia externa.',
+    ],
+    demoType: 'layers_blend',
+    panelId: 'hud_studio',
+  },
+  {
+    id: 'panel.stage_builder',
+    name: 'Stage Builder + Prop Builder 2.5D',
+    category: 'Capas y Transformación',
+    location: 'Panel Derecho → Stage Builder 2.5D',
+    searchKeywords: 'stage builder prop builder 2.5d perspectiva tilesets autotile modular parallax biblioteca',
+    howToAccess: 'Abre Stage Builder 2.5D en el panel lateral o desde Modo Escenario.',
+    hotkey: '—',
+    description: 'Construcción asistida sin IA generativa: transforma dibujos planos u objetos/props en volumen 2.5D con 5 vistas automáticas, autotiles de 9 categorías, constructor modular, 5 planos parallax y biblioteca persistente.',
+    useCases: [
+      'Capturar un objeto plano del lienzo y rotarlo en perspectiva 2.5D para generar frente, 3/4, perfil y posterior.',
+      'Componer edificios modulares (muros, puertas, ventanas, tejados, escaleras) sobre capas editables.',
+    ],
+    demoType: 'layers_blend',
+    panelId: 'stage_builder',
   },
 ];
 

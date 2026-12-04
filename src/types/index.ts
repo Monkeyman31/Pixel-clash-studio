@@ -304,17 +304,6 @@ export interface ActiveFilterBarSession {
   splitPct: number; // 10..90
 }
 
-export type QuickAiStyleId = 'retro_16bit' | 'arcade_cps2' | 'cyberpunk' | 'anime_cel' | 'dark_fantasy';
-
-export interface QuickAiBarOptions {
-  prompt: string;
-  intensity: number; // 10..100
-  style: QuickAiStyleId;
-  useReference: boolean;
-  adaptToCanvas: boolean;
-  variations: number; // 1..4
-}
-
 export type SelectionDisplayMode = 'marching_ants' | 'fill_only' | 'both' | 'outline_only';
 
 export interface SelectionDisplayConfig {
@@ -758,7 +747,7 @@ export interface ReferenceItem {
   x: number; // pixel or viewport offset
   y: number;
   anchor: ReferenceAnchorMode; // 'canvas' | 'camera'
-  useAsAiGuide: boolean;
+  useAsAiGuide?: boolean;
   colorTag?: string;
   zOrder?: number;
   alwaysOnTop?: boolean;
@@ -783,7 +772,6 @@ export type UniversalSearchCategory =
   | 'Animación'
   | 'Filtros y Ajustes'
   | 'Dithering'
-  | 'IA'
   | 'Simetría'
   | 'Referencias'
   | 'Interfaz'
@@ -927,7 +915,6 @@ export interface SmartDeleteCandidate {
     | 'layer_keyframe'
     | 'camera_keyframe'
     | 'marker'
-    | 'pose'
     | 'asset'
     | 'layer_mask'
     | 'adjustment_effect'
@@ -973,16 +960,22 @@ export interface AiPhaseOneAnalysis {
   sourceLabel: string;
   analyzedByAi: boolean;
   analyzedAt: number;
+  detectedCharacter?: string;
+  fidelityLabel?: string;
 }
 
 export type AiWorkspaceSection =
   | 'personajes'
+  | 'transferencia_movimiento'
   | 'poses_dummie'
+  | 'reconocimiento_referencias'
   | 'animaciones'
   | 'inbetweens'
   | 'fx_lab'
   | 'escenarios'
   | 'hud_ui'
+  | 'vista_3d_asistida'
+  | 'asistente_iluminacion'
   | 'adaptacion_estilo'
   | 'proyecto_referencia'
   | 'diagnostico_ia'
@@ -1015,6 +1008,7 @@ export interface AiGenerationStatsSnapshot {
     poses: number;
     animaciones: number;
     inbetweens: number;
+    transferencia?: number;
     fx: number;
     escenarios: number;
     hud: number;
@@ -1072,6 +1066,98 @@ export type AiCharacterTaskMode =
   | 'anatomy'
   | 'reference_adapt'
   | 'clean_sprite';
+
+export type ReferenceBodyPartId =
+  | 'head'
+  | 'torso'
+  | 'pelvis'
+  | 'arm_l'
+  | 'arm_r'
+  | 'hand_l'
+  | 'hand_r'
+  | 'leg_l'
+  | 'leg_r'
+  | 'foot_l'
+  | 'foot_r'
+  | 'object';
+
+export type ReferenceFlowMode = 'gif' | 'spritesheet' | 'single';
+
+export interface SingleReferenceAnalysisSummary {
+  poseLabel: string;
+  perspectiveLabel: string;
+  anatomyLabel: string;
+  facingLabel: string;
+  aspectRatioLabel: string;
+  cogNote: string;
+}
+
+export type ReferenceSketchTool = 'circle' | 'box' | 'cylinder' | 'line';
+
+export interface ReferenceBodyPartMarker {
+  partId: ReferenceBodyPartId;
+  label: string;
+  x: number; // normalized 0..1
+  y: number; // normalized 0..1
+  w?: number;
+  h?: number;
+  manual: boolean;
+  confidence: number;
+}
+
+export interface ReferenceSketchShape {
+  id: string;
+  tool: ReferenceSketchTool;
+  partId?: ReferenceBodyPartId;
+  x1: number; // normalized 0..1
+  y1: number; // normalized 0..1
+  x2: number; // normalized 0..1
+  y2: number; // normalized 0..1
+  color: string;
+}
+
+export interface ReferenceRecognitionResult {
+  sourceName: string;
+  sourceType: 'image' | 'gif' | 'spritesheet';
+  width: number;
+  height: number;
+  dataUrl: string;
+  frameIndex: number;
+  totalFrames: number;
+  markers: ReferenceBodyPartMarker[];
+  detectedByAi: boolean;
+  notes: string;
+}
+
+export type Assisted25DTarget = 'layer' | 'composite';
+
+export interface Assisted25DViewConfig {
+  target: Assisted25DTarget;
+  yawDeg: number; // -180..180
+  pitchDeg: number; // -65..65
+  rollDeg: number; // -180..180
+  depthRelief: number; // 1..24
+  perspective: number; // 0..100
+  showWireGuides: boolean;
+}
+
+export type AssistedLightMode = 'top' | 'side' | 'rim' | 'bottom' | 'custom';
+export type AssistedLightTarget = 'personaje' | 'objeto' | 'fx' | 'escenario';
+export type AssistedLightVizMode = 'composite' | 'zones' | 'volume';
+
+export interface AssistedLightConfig {
+  mode: AssistedLightMode;
+  target: AssistedLightTarget;
+  vizMode: AssistedLightVizMode;
+  lightX: number; // normalized -0.35..1.35
+  lightY: number; // normalized -0.35..1.35
+  lightZ: number; // 0.2..2.2
+  intensity: number; // 0.1..2.0
+  distanceFalloff: number; // 0..1
+  relief: number; // 0.2..2.5
+  color: string;
+  ambientDarkness: number; // 0..0.9
+}
 
 export interface AiCharacterPreserveFlags {
   silhouette: boolean;
@@ -1207,10 +1293,63 @@ export interface AiExplanationReport {
   poseFidelity?: AiPoseFidelityLevel;
   detectedPose?: string;
   perspective?: string;
+  detectedCharacter?: string;
+  fidelityLabel?: string;
   appliedRestrictions: string[];
   decisionsTaken: string[];
   validationStats?: AiPixelValidationStats;
   generatedAt: number;
+}
+
+export type MotionTransferSourceFormat = 'gif' | 'webp' | 'spritesheet' | 'png_sequence';
+
+export type MotionTransferFidelity = 'free' | 'follow' | 'exact';
+
+export interface MotionTransferFrameAnalysis {
+  index: number;
+  delayMs: number;
+  grid: (string | null)[][];
+  dataUrl: string;
+  dummiePose: DummiePose;
+  centerOfGravity: { x: number; y: number };
+  direction: string;
+  motionEnergy: number; // 0..100
+  arcAngleDeg: number;
+  isKeyframe: boolean;
+  silhouettePixels: number;
+}
+
+export interface MotionTransferReferenceSummary {
+  sourceName: string;
+  format: MotionTransferSourceFormat;
+  width: number;
+  height: number;
+  frameCount: number;
+  keyframeIndices: number[];
+  isLoopCycle: boolean;
+  cycleLabel: string;
+  detectedGridCols?: number;
+  detectedGridRows?: number;
+  detectedRowsInfo?: string[];
+  avgDelayMs: number;
+  dominantDirection: string;
+}
+
+export interface TargetCharacterAnatomyReport {
+  layerName: string;
+  width: number;
+  height: number;
+  heightRatio: number;
+  headRatio: number;
+  armSpanRatio: number;
+  legRatio: number;
+  proportionArchetype: string;
+  silhouettePixels: number;
+  paletteCount: number;
+  palette: string[];
+  outlinePx: number;
+  detectedStyle: string;
+  hasCharacter: boolean;
 }
 
 export type DitherPatternType =
@@ -1455,7 +1594,6 @@ export type ShortcutCategory =
   | 'Animación'
   | 'Pixel Art'
   | 'Vectores'
-  | 'IA'
   | 'Fighting Game';
 
 export type ShortcutProfileId =
@@ -1527,158 +1665,462 @@ export interface SampledColorInfo {
 // =========================================================
 // SYSTEM 5: INTELLIGENT 2D POSE DUMMIE & DUMMIE MASTER
 // =========================================================
-export type DummieRigType =
-  | 'male'
-  | 'female'
-  | 'child'
-  | 'chibi'
-  | 'anime'
-  | 'muscular'
-  | 'slim'
-  | 'quadruped'
-  | 'bird'
-  | 'dragon'
-  | 'custom';
+export type DummieViewPreset =
+  | 'front'
+  | 'three_quarter_front'
+  | 'profile'
+  | 'three_quarter_back'
+  | 'back'
+  | 'top'
+  | 'bottom'
+  | 'custom'
+  // Legacy compatibility aliases
+  | 'three_quarter'
+  | 'side'
+  | 'dynamic';
 
-export type DummieOverlayMode = 'panel' | 'canvas' | 'floating';
 export type DummieDisplayMode =
-  | 'joints_only'
-  | 'volumes_only'
-  | 'joints_and_volumes'
-  | 'simple_silhouette'
-  | 'solid_silhouette';
-export type DummiePerspectiveMode = 'off' | 'light' | 'dynamic';
+  | 'anatomical'
+  | 'monochrome'
+  | 'custom'
+  | 'silhouette'
+  | 'xray';
 
-export type DummieAnchorSection =
-  | 'head_neck'
-  | 'arm_left'
-  | 'arm_right'
-  | 'torso'
-  | 'leg_left'
-  | 'leg_right'
-  | 'tail';
-
-export interface DummieJointAnchor {
-  anchored: boolean;
-  linkPosition: boolean;
-  linkRotation: boolean;
-  linkScale: boolean;
-}
-
-export type DummieAnchorVisualState = 'anchored' | 'partial' | 'independent' | 'locked';
-
-export type DummieChainMoveScope =
-  | 'piece'
-  | 'branch'
-  | 'upper_body'
-  | 'lower_body'
-  | 'full_body';
-
-export interface DummieAnchorProfile {
+export interface DummieSavedCameraView {
   id: string;
   name: string;
-  rigType: DummieRigType;
-  description: string;
-  builtIn?: boolean;
-  sectionAnchors: Record<DummieAnchorSection, boolean>;
-  jointAnchors: Record<string, DummieJointAnchor>;
-  createdAt?: string;
+  preset: DummieViewPreset;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  zoom: number;
+  panX: number;
+  panY: number;
+  createdAt: number;
 }
 
-export interface DummieJoint {
+export type DummieAnchorMode = 'total' | 'partial' | 'free';
+export type DummieVolumeShape = 'box' | 'cylinder' | 'sphere';
+export type DummieColorGroup = 'head' | 'torso' | 'arm_l' | 'arm_r' | 'leg_l' | 'leg_r' | 'extra';
+export type PoseLibraryPresetId =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'attack'
+  | 'kick'
+  | 'block'
+  | 'hurt'
+  | 'victory';
+
+export type DummieCoreBoneId =
+  | 'pelvis'
+  | 'abdomen'
+  | 'chest'
+  | 'neck'
+  | 'head'
+  | 'arm_l'
+  | 'forearm_l'
+  | 'hand_l'
+  | 'arm_r'
+  | 'forearm_r'
+  | 'hand_r'
+  | 'thigh_l'
+  | 'calf_l'
+  | 'foot_l'
+  | 'thigh_r'
+  | 'calf_r'
+  | 'foot_r'
+  | 'tail_1'
+  | 'tail_2'
+  | 'wing_l'
+  | 'wing_r'
+  | 'ear_l'
+  | 'ear_r'
+  | 'horn_l'
+  | 'horn_r';
+
+export interface DummieBoneState {
   id: string;
   label: string;
   parentId: string | null;
-  x: number; // normalized 0..1 space inside rig canvas
-  y: number; // normalized 0..1 space inside rig canvas
-  rx?: number; // pitch (-90..90 deg)
-  ry?: number; // yaw (-90..90 deg)
-  rz?: number; // roll (-180..180 deg)
-  depth?: number; // Z depth offset (-1..1)
-  scale?: number; // per-joint local scale multiplier (0.5..1.8)
-  locked?: boolean;
-  anchor?: DummieJointAnchor;
+  group: DummieColorGroup;
+  shape: DummieVolumeShape;
+  rx: number; // Simplified X pitch (-145..145 deg, forward/back tilt toward camera)
+  ry: number; // Simplified Y yaw (-145..145 deg, left/right twist)
+  rz: number; // Simplified Z roll (-180..180 deg, primary 2D plane swing)
+  length: number; // Relative anatomical unit length
+  radius: number; // Relative cross-section radius / thickness
+  widthRatio?: number; // Box width multiplier relative to radius
+  depthOffset: number; // Manual Z depth nudge (-1.5..1.5, Adelante / Atrás)
+  foreshorten: number; // Manual escorzo perspective compression multiplier (0.4..1.4)
+  scaleLength?: number; // Individual segment length multiplier (0.35..2.4)
+  scaleWidth?: number; // Individual segment width/volume multiplier (0.35..2.4)
+  deformSkew?: number; // Individual taper/shear deformation (-45..45 deg)
+  anchorMode: DummieAnchorMode;
+  freeOffsetX?: number; // Local offset when anchorMode is 'free' or 'partial'
+  freeOffsetY?: number;
   mirrorId?: string;
-  radius?: number;
-  group: 'head' | 'torso' | 'arm_l' | 'arm_r' | 'leg_l' | 'leg_r' | 'extra';
+  locked?: boolean;
+  optionalKind?: 'tail' | 'wings' | 'ears' | 'horns' | 'custom';
 }
 
-export interface DummiePostureModifiers {
-  bodyLean: number; // -35..35 deg
-  centerOfGravityX: number; // -0.25..0.25
-  weightBalance: number; // -1 (left) .. 1 (right)
-  gazeAngle: number; // -45..45
-  headTilt: number; // -35..35
-  armSpread: number; // 0.4..1.8
-  legSpread: number; // 0.4..1.8
-  limbLengthScale: number; // 0.7..1.4
+export interface DummieOptionalFeatures {
+  tail: boolean;
+  wings: boolean;
+  ears: boolean;
+  horns: boolean;
+}
+
+export interface DummieDisplaySettings {
+  viewPreset: DummieViewPreset;
+  cameraYawDeg: number; // Default +28 deg for 3/4 view (-180..180)
+  cameraPitchDeg: number; // Bounded 2.5D vertical angle (-70..70)
+  cameraRollDeg?: number; // Bounded 2.5D tilt/inclinación (-45..45)
+  cameraLocked?: boolean; // Bloquear Cámara
+  perspectiveStrength: number; // 0..1 foreshortening intensity
+  displayMode?: DummieDisplayMode; // Colores Anatómicos | Monocromático | Personalizado | Silueta | Rayos X
+  customGroupColors?: Partial<Record<DummieColorGroup, string>>;
+  customBoneColors?: Record<string, string>;
+  silhouetteMode: boolean; // Vista Silueta (synced with displayMode === 'silhouette')
+  silhouetteColor: string;
+  showJointCaps: boolean; // Spherical articulation caps
+  showCenterOfGravity: boolean; // Equilibrium plumb line + weight + force arrow
+  showBoneLabels: boolean;
+  showGroundShadow: boolean;
   autoSymmetry: boolean;
-  skeletonMode: boolean;
-  showBalanceLine: boolean;
-  perspectiveMode?: DummiePerspectiveMode;
-  pixelArtSimplified?: boolean;
-  displayMode?: DummieDisplayMode;
-  showTail?: boolean;
-  showEars?: boolean;
-  showWings?: boolean;
-  showHorns?: boolean;
+  overlayOnCanvas: boolean;
+  overlayOpacity: number;
+  canvasOffsetX: number; // Normalized 0..1 on main canvas
+  canvasOffsetY: number; // Normalized 0..1 on main canvas
+  canvasScale: number; // Scale relative to main canvas height
 }
 
 export interface DummiePose {
   id: string;
   name: string;
   category: string;
-  rigType: DummieRigType;
-  joints: DummieJoint[];
-  modifiers: DummiePostureModifiers;
-  overlayMode: DummieOverlayMode;
-  overlayOpacity: number;
-  overlayColor: string;
-  lineWidth: number;
-  canvasX: number; // offset over main canvas
-  canvasY: number;
-  canvasScale: number;
-  /** Contextual chain move scope (piece / branch / upper_body / lower_body / full_body) */
-  chainMoveScope?: DummieChainMoveScope;
-  /** Visual Rig hierarchy tree mode */
-  rigViewEnabled?: boolean;
-  /** Respect active perspective guides (auto-scale & ground depth alignment) */
-  respectPerspective?: boolean;
-  /** Section-level anchor toggles */
-  sectionAnchors?: Record<DummieAnchorSection, boolean>;
-  /** Currently active anchor profile ID */
-  activeAnchorProfileId?: string;
+  presetId?: PoseLibraryPresetId | 'custom';
+  rootOffsetX: number; // Normalized root offset (-0.4..0.4)
+  rootOffsetY: number; // Normalized root offset (-0.4..0.4)
+  bodyScale: number; // Overall scale (0.65..1.45)
+  bones: Record<string, DummieBoneState>;
+  customLimbs: DummieBoneState[];
+  optionalFeatures: DummieOptionalFeatures;
+  proportions?: DummieBodyProportions;
+  display: DummieDisplaySettings;
+  updatedAt?: number;
 }
 
-export type DummieApplyTarget =
-  | 'current_character'
-  | 'selected_layer'
-  | 'selected_group'
-  | 'current_frame'
-  | 'manual_sprite';
+export type SketchPrimitiveType = 'box' | 'circle' | 'volume' | 'cylinder' | 'line' | 'freehand';
+export type ReferenceManualTool =
+  | 'point'
+  | 'line'
+  | 'box'
+  | 'volume'
+  | 'cylinder'
+  | 'sketch'
+  | 'tag';
 
-export type DummieFrameScope =
-  | 'current_frame'
-  | 'specific_frame'
-  | 'multiple_frames'
-  | 'all_frames';
+export interface DummieSketchShape {
+  id: string;
+  type: SketchPrimitiveType;
+  x1: number; // Normalized 0..1 inside reference frame
+  y1: number;
+  x2: number;
+  y2: number;
+  points?: { x: number; y: number }[]; // Used by Modo Boceto freehand strokes
+  partHint?: string;
+  color?: string;
+}
 
-export interface DummieApplyConfig {
-  target: DummieApplyTarget;
-  frameScope: DummieFrameScope;
-  specificFrameIndex: number;
-  selectedFrameIndices: number[];
-  generateInBetweens: boolean;
-  inBetweenCount: number;
-  markAsKeyframes: boolean;
-  preserveOriginalResolution: boolean;
-  preserveOriginalPalette: boolean;
-  pixelPerfectOutlines: boolean;
-  useAiRetarget: boolean;
-  aiAdaptationIntensity: number; // 0..100
-  poseFidelity?: AiPoseFidelityLevel;
-  coherenceLevel?: AiCoherenceLevel;
-  layerBaseName: string;
+export type ReferenceLandmarkId =
+  | 'head'
+  | 'neck'
+  | 'chest'
+  | 'pelvis'
+  | 'shoulder_l'
+  | 'elbow_l'
+  | 'hand_l'
+  | 'shoulder_r'
+  | 'elbow_r'
+  | 'hand_r'
+  | 'hip_l'
+  | 'knee_l'
+  | 'foot_l'
+  | 'hip_r'
+  | 'knee_r'
+  | 'foot_r'
+  | 'tail_tip';
+
+export type MotionReferenceSourceMode = 'single_frame' | 'gif' | 'spritesheet' | 'png_sequence';
+
+export interface ReferenceAnalysisLayerFlags {
+  anatomy: boolean;
+  bodyMass: boolean;
+  centerOfGravity: boolean;
+  motionDirection: boolean;
+  motionPoints: boolean;
+  silhouette: boolean;
+  perspective: boolean;
+}
+
+export type BodyMassShapeKind = 'prism' | 'box' | 'cylinder' | 'polygon';
+
+export interface ReferenceBodyMassRegion {
+  id: string;
+  label: string;
+  shapeKind: BodyMassShapeKind;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+  angleDeg: number;
+  massWeight: number;
+  color: string;
+  corners: { x: number; y: number }[];
+  sideFaceCorners?: { x: number; y: number }[];
+  topCapCorners?: { x: number; y: number }[];
+  axisFrom?: { x: number; y: number };
+  axisTo?: { x: number; y: number };
+}
+
+export type ReferenceTagRoleCategory =
+  | 'head'
+  | 'torso'
+  | 'pelvis'
+  | 'arm_front'
+  | 'arm_back'
+  | 'hand'
+  | 'leg_front'
+  | 'leg_back'
+  | 'foot'
+  | 'weapon'
+  | 'tail'
+  | 'cape'
+  | 'object'
+  | 'custom';
+
+export interface ReferenceManualTag {
+  id: string;
+  label: string;
+  category: ReferenceTagRoleCategory;
+  x: number; // Normalized 0..1
+  y: number;
+  w?: number;
+  h?: number;
+  color: string;
+  targetLandmarkId?: ReferenceLandmarkId;
+  parentTagId?: string | null;
+  attachedBoneId?: string;
+}
+
+export interface ReferenceReconstructedNode {
+  id: string;
+  label: string;
+  role: string;
+  parentId: string | null;
+  x: number;
+  y: number;
+  boneId?: string;
+  color: string;
+}
+
+export interface ReferenceFrameGroup {
+  id: string;
+  name: string;
+  color: string;
+  frameIds: string[];
+}
+
+export type SpritesheetCellStatus = 'keep' | 'ignore' | 'deleted';
+export type SpritesheetSlicingMode = 'auto' | 'silhouette' | 'manual_boxes' | 'grid';
+
+export interface SpritesheetDetectedRegion {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  pixelCount: number;
+}
+
+export interface SpritesheetCellConfig {
+  id: string;
+  orderIndex?: number;
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+  x: number; // Pixel X on source spritesheet
+  y: number; // Pixel Y on source spritesheet
+  width: number; // Pixel width
+  height: number; // Pixel height
+  name: string;
+  status: SpritesheetCellStatus;
+  locked?: boolean;
+  source?: 'grid' | 'auto' | 'silhouette' | 'manual';
+  previewDataUrl?: string;
+}
+
+export interface SpritesheetManualGrid {
+  colDividers: number[]; // Sorted pixel X positions from 0..imageWidth
+  rowDividers: number[]; // Sorted pixel Y positions from 0..imageHeight
+  cells: SpritesheetCellConfig[];
+  slicingMode?: SpritesheetSlicingMode;
+  detectedRegions?: SpritesheetDetectedRegion[];
+}
+
+export interface SpritesheetSnapConfig {
+  snapToDetected: boolean;
+  snapToTransparency: boolean;
+  snapToGrid: boolean;
+  gridStep: number;
+}
+
+export type ReferenceLayerGenerationMode = 'same_layer' | 'new_layer' | 'full_group';
+
+export type ReferenceLayerSubKind =
+  | 'silhouette'
+  | 'center_of_gravity'
+  | 'volumes'
+  | 'joints'
+  | 'notes';
+
+export interface ReferenceAnalysisLayerCommitPayload {
+  mode: ReferenceLayerGenerationMode;
+  groupName: string;
+  subLayers: {
+    kind: ReferenceLayerSubKind;
+    name: string;
+    colorTag: string;
+    grid: (string | null)[][];
+    vectorPaths?: VectorPath[];
+  }[];
+  combineAsVector?: boolean;
+}
+
+export interface ReferenceAnalysisData {
+  silhouetteBBox: { minX: number; minY: number; maxX: number; maxY: number };
+  silhouetteMaskDataUrl?: string;
+  silhouetteContour: { x: number; y: number }[];
+  bodyMassRegions: ReferenceBodyMassRegion[];
+  centerOfGravity: {
+    x: number;
+    y: number;
+    groundY: number;
+    footLeftX: number;
+    footRightX: number;
+    balanced: boolean;
+    weightBias: number;
+  };
+  motionDirection: {
+    originX: number;
+    originY: number;
+    dx: number;
+    dy: number;
+    angleDeg: number;
+    magnitude: number;
+    arcPoints?: { x: number; y: number }[];
+    motionPoints?: { x: number; y: number; label: string; kind: 'origin' | 'key' | 'arc' | 'peak' }[];
+  };
+  perspectiveCue: {
+    horizonY: number;
+    shoulderTiltDeg: number;
+    hipTiltDeg: number;
+    estimatedYawDeg: number;
+    estimatedPitchDeg: number;
+    foreshorteningRatio: number;
+  };
+}
+
+export interface MotionReferenceFrame {
+  id: string;
+  name?: string;
+  index: number;
+  delayMs: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  grid: (string | null)[][];
+  landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>;
+  sketchShapes: DummieSketchShape[];
+  manualTags?: ReferenceManualTag[];
+  reconstructedHierarchy?: ReferenceReconstructedNode[];
+  trackedParts?: TrackedPartObservation[];
+  trackingReport?: FrameTrackingReport;
+  candidateSolutions?: PoseCandidateSolution[];
+  selectedCandidateId?: 'A' | 'B' | 'C';
+  groupId?: string | null;
+  analysis?: ReferenceAnalysisData;
+  pose?: DummiePose;
+  confidence: number;
+}
+
+export type MotionTransferAdaptationMode = 'free' | 'adapted' | 'exact';
+
+export interface MotionFrameAnalysis {
+  frameIndex: number;
+  isKeyPose: boolean;
+  keyPoseReason?: string;
+  timeMs: number;
+  delayMs: number;
+  displacementDx: number;
+  displacementDy: number;
+  cogX: number;
+  cogY: number;
+  groundContactLeft: boolean;
+  groundContactRight: boolean;
+  velocity: number;
+}
+
+export interface MotionTransferOptions {
+  adaptationMode: MotionTransferAdaptationMode;
+  sourcePose?: DummiePose;
+  targetLayerIndex?: number;
+  preserveContacts: boolean;
+  preserveTiming: boolean;
+  preserveRootDisplacement: boolean;
+  pixelCleanOutlines: boolean;
+  depthAwareOcclusion: boolean;
+  layerNamePrefix: string;
+}
+
+export interface InbetweenTimingConfig {
+  count: number; // 1, 2, 4, or custom (1..24)
+  speed: number; // 0.25..2.5
+  acceleration: number; // 0..1 (Ease-in)
+  deceleration: number; // 0..1 (Ease-out)
+  bounce: number; // 0..1 (Overshoot/rebound)
+  weight: number; // 0..1 (Gravity dip & follow-through drag)
+  applyToCharacter: boolean;
+}
+
+export interface GeneratedInbetweenFrame {
+  id: string;
+  index: number; // 1..N
+  tLinear: number; // 0..1
+  tEased: number;
+  durationMs: number;
+  pose: DummiePose;
+  manuallyEdited: boolean;
+  previewGrid?: (string | null)[][];
+}
+
+export interface DummiePoseTransferOptions {
+  scope: 'current_frame' | 'reference_sequence';
+  preserveSilhouette: boolean;
+  pixelCleanOutlines: boolean;
+  depthAwareOcclusion: boolean;
+  layerNamePrefix: string;
+  sourcePose?: DummiePose;
+}
+
+export interface DummieSavedPoseEntry {
+  id: string;
+  name: string;
+  createdAt: number;
+  pose: DummiePose;
 }
 
 // =========================================================
@@ -1973,8 +2415,6 @@ export interface GuidesConfig {
   snapToGrid: boolean;
   /** Snap lines, shapes, vectors, selections & objects to active perspective rays/grids */
   snapToPerspective: boolean;
-  /** Allow Pose Dummie to follow active perspective scale & depth plane */
-  dummieFollowPerspective: boolean;
   /** Snap radius in canvas pixels */
   snapThresholdPx: number;
   /** Grid snap step in canvas pixels (e.g. 1, 4, 8, 16) */
@@ -2605,6 +3045,8 @@ export type StageBuilderRole =
 
 export type TileCategoryId =
   | 'suelo'
+  | 'pared'
+  | 'escalera'
   | 'cesped'
   | 'tierra'
   | 'roca'
@@ -2613,6 +3055,9 @@ export type TileCategoryId =
   | 'lava'
   | 'cielo'
   | 'nubes'
+  | 'vegetacion'
+  | 'interior'
+  | 'exterior'
   | 'edificios'
   | 'decoracion';
 
@@ -2671,4 +3116,268 @@ export type FightingGameProfileId =
   | 'mvc'
   | 'skullgirls'
   | 'dbfz';
+
+// =========================================================
+// SYSTEM 13: STYLE PROFILE & HUD ASSISTANT + STAGE/PROP BUILDER
+// =========================================================
+export type StyleSourceMode = 'project' | 'external' | 'custom';
+
+export type ExternalStylePresetId =
+  | 'kof_2002'
+  | 'sf_alpha'
+  | 'garou'
+  | 'skullgirls'
+  | 'guilty_gear'
+  | 'dbfz';
+
+export type StyleShadingKind = 'flat' | 'cel_2_tone' | 'multi_ramp' | 'dither_arcade';
+export type StyleOutlineKind = 'none' | 'colored_1px' | 'black_1px' | 'thick_2px';
+export type HudFrameArchitecture =
+  | 'arcade_bevel'
+  | 'art_deco'
+  | 'tech_cyber'
+  | 'shonen_slash'
+  | 'clean_flat'
+  | 'ornate_gold';
+
+export interface ExternalHudDetectedTraits {
+  hasFrames: boolean;
+  hasPortraits: boolean;
+  hasGauges: boolean;
+  hasTimer: boolean;
+  hasVisualTypography: boolean;
+  hasOrnaments: boolean;
+  frameStyle: HudFrameArchitecture;
+  summary: string;
+}
+
+export interface VisualStyleProfile {
+  id: string;
+  name: string;
+  sourceMode: StyleSourceMode;
+  presetId?: ExternalStylePresetId;
+  externalImageName?: string;
+  externalImageDataUrl?: string;
+  detectedResolution: string;
+  characterScaleDesc: string;
+  palette: string[]; // Dominant ordered hex colors
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  dangerColor: string;
+  frameDarkColor: string;
+  frameLightColor: string;
+  shadingKind: StyleShadingKind;
+  outlineKind: StyleOutlineKind;
+  fxIntensity: 'low' | 'medium' | 'high';
+  hudTraits: ExternalHudDetectedTraits;
+}
+
+export type HudElementType =
+  | 'life_bar'
+  | 'power_bar'
+  | 'portrait_frame'
+  | 'menu_panel'
+  | 'char_select';
+
+export interface StudioGeneratedLayerSpec {
+  name: string;
+  grid: (string | null)[][];
+  colorTag?: string;
+  blendMode?: LayerBlendMode;
+  parallaxSpeed?: number;
+  stagePlane?: string;
+  stageRole?: StageBuilderRole;
+  opacity?: number;
+}
+
+export interface StudioGeneratedLayerCommitPayload {
+  groupName: string;
+  groupColor?: string;
+  wrapInGroup: boolean;
+  subLayers: StudioGeneratedLayerSpec[];
+}
+
+export type StageBuilderSectionId =
+  | 'perspectiva'
+  | 'tilesets'
+  | 'objetos'
+  | 'prop_builder'
+  | 'modular'
+  | 'parallax'
+  | 'decoracion'
+  | 'guias'
+  | 'biblioteca';
+
+export type StageObjectPresetId = 'door' | 'bench' | 'window' | 'crate' | 'column' | 'canvas_sprite';
+export type StagePropPresetId = 'tree' | 'rock' | 'vehicle' | 'lamp' | 'table' | 'barrel' | 'door';
+
+export interface Stage25DBoxPart {
+  id: string;
+  label: string;
+  cx: number; // Relative -1..1
+  cy: number; // Relative -1..1
+  cz: number; // Relative -1..1
+  w: number;
+  h: number;
+  d: number;
+  color: string;
+  shadeColor: string;
+  topColor: string;
+  useFrontTexture?: boolean;
+}
+
+export interface Stage25DModel {
+  id: string;
+  name: string;
+  kind: 'object' | 'prop';
+  presetId: string;
+  parts: Stage25DBoxPart[];
+  frontTextureGrid?: (string | null)[][];
+  outlineColor: string;
+}
+
+export interface StageGeneratedViewSnapshot {
+  id: string;
+  label: string;
+  yawDeg: number;
+  pitchDeg: number;
+  rollDeg: number;
+  grid: (string | null)[][];
+  dataUrl: string;
+}
+
+export type ModularBlockKind =
+  | 'door'
+  | 'window'
+  | 'column'
+  | 'roof'
+  | 'stairs'
+  | 'floor'
+  | 'wall';
+
+export interface ModularPlacedBlock {
+  id: string;
+  gx: number;
+  gy: number;
+  kind: ModularBlockKind;
+  colorHex?: string;
+}
+
+export type StageLibraryCategory = 'objetos' | 'props' | 'tiles' | 'escenarios' | 'componentes';
+
+export interface StageLibraryItem {
+  id: string;
+  name: string;
+  category: StageLibraryCategory;
+  width: number;
+  height: number;
+  grid: (string | null)[][];
+  dataUrl: string;
+  createdAt: string;
+  tags?: string[];
+}
+
+// =========================================================
+// SYSTEM 14: INTELLIGENT MULTI-FRAME DUMMIE TRACKING & PROPORTIONS
+// =========================================================
+export type DummieProportionPresetId =
+  | 'adult_human'
+  | 'child'
+  | 'chibi'
+  | 'anime'
+  | 'neogeo'
+  | 'cartoon'
+  | 'beast'
+  | 'creature'
+  | 'quadruped'
+  | 'robot'
+  | 'custom';
+
+export interface DummieBodyProportions {
+  presetId: DummieProportionPresetId;
+  torsoWidth: number; // 0.5..2.0
+  pelvisWidth: number; // 0.5..2.0
+  legLength: number; // 0.45..1.85
+  armLength: number; // 0.45..1.85
+  headScale: number; // 0.5..2.2
+  handScale: number; // 0.5..2.2
+  footScale: number; // 0.5..2.2
+}
+
+export type TrackedBodyPartId =
+  | 'head'
+  | 'neck'
+  | 'torso'
+  | 'pelvis'
+  | 'arm_front'
+  | 'arm_back'
+  | 'forearm_front'
+  | 'forearm_back'
+  | 'hand_front'
+  | 'hand_back'
+  | 'thigh_front'
+  | 'thigh_back'
+  | 'calf_front'
+  | 'calf_back'
+  | 'foot_front'
+  | 'foot_back'
+  | 'tail'
+  | 'wings'
+  | 'custom';
+
+export type TrackingPartStatus = 'acierto' | 'duda' | 'error';
+
+export interface TrackedPartObservation {
+  partId: TrackedBodyPartId | string;
+  persistentRole: string;
+  label: string;
+  x: number; // Normalized 0..1
+  y: number; // Normalized 0..1
+  radius: number;
+  dominantRgb: [number, number, number];
+  pixelMass: number;
+  aspectRatio: number;
+  confidence: number; // 0..1
+  status: TrackingPartStatus;
+  manuallyPinned?: boolean;
+  mappedLandmark?: ReferenceLandmarkId;
+  color: string;
+}
+
+export interface FrameTrackingReport {
+  frameId: string;
+  frameIndex: number;
+  hitsCount: number;
+  doubtsCount: number;
+  errorsCount: number;
+  overallConfidence: number;
+  summary: string;
+}
+
+export interface PoseCandidateSolution {
+  id: 'A' | 'B' | 'C';
+  title: string;
+  strategy: string;
+  confidence: number;
+  landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>;
+  pose: DummiePose;
+  previewNote: string;
+}
+
+export interface LearnedPartCorrection {
+  partId: string;
+  label: string;
+  avgOffsetX: number;
+  avgOffsetY: number;
+  learnedRgb: [number, number, number];
+  correctionCount: number;
+  lastUpdated: number;
+}
+
+export interface LocalRecognitionMemory {
+  corrections: Record<string, LearnedPartCorrection>;
+  totalCorrections: number;
+}
+
 

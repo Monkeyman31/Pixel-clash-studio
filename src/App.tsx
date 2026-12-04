@@ -22,9 +22,6 @@ import { SpriteSheetTemplateModal } from './components/SpriteSheetTemplateModal'
 import { WorkspaceLayoutModal } from './components/WorkspaceLayoutModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { AltShortcutsOverlay } from './components/AltShortcutsOverlay';
-import { AiInsertDestinationModal } from './components/AiInsertDestinationModal';
-import { ApplyPoseModal } from './components/ApplyPoseModal';
-import { DummiePosePanel } from './components/DummiePosePanel';
 import { SmartDeleteModal } from './components/SmartDeleteModal';
 import { GuidesManagerModal } from './components/GuidesManagerModal';
 import { FxInjectionPayload, FxStudioModal } from './components/FxStudioModal';
@@ -85,7 +82,6 @@ import {
 import { 
   ActionTag, 
   ActiveFilterBarSession,
-  AiInsertConfig,
   AnimationClip, 
   AssetCategory,
   AssetLibraryItem,
@@ -104,9 +100,9 @@ import {
   DEFAULT_ONION_SKIN_CONFIG,
   DEFAULT_ONION_SKIN_TRAIL_CONFIG,
   DitherConfig,
-  DummyOpponent,
-  DummieApplyConfig,
   DummiePose,
+  DummiePoseTransferOptions,
+  DummyOpponent,
   EditableFxRecipe,
   EraserToolOptions,
   EyedropperConfig,
@@ -130,6 +126,7 @@ import {
   LayerType,
   MacroStep,
   MagicWandOptions,
+  MotionTransferOptions,
   MoveSubTool,
   MoveToolOptions,
   NewProjectConfig,
@@ -142,10 +139,10 @@ import {
   ProjectState,
   ProjectWorkMode,
   PureRefConfig,
-  QuickAiBarOptions,
   RecentProjectEntry,
   RecentProjectFileFormat,
   RecordedMacro,
+  ReferenceAnalysisLayerCommitPayload,
   ReferenceGroup,
   ReferenceItem,
   ResolutionMismatchAction,
@@ -166,6 +163,7 @@ import {
   StageParallaxConfig,
   StageType,
   StartupPreferences,
+  StudioGeneratedLayerCommitPayload,
   SymmetryConfig,
   TilesetCollection,
   TilesetWorkspaceConfig,
@@ -218,10 +216,8 @@ import {
   DEFAULT_GRADIENT_CONFIG,
   DEFAULT_MAGIC_WAND_OPTIONS,
   DEFAULT_MOVE_OPTIONS,
-  DEFAULT_QUICK_AI_OPTIONS,
   DEFAULT_SELECTION_OPTIONS,
   DEFAULT_SHAPE_CONFIG,
-  generateQuickAiSpriteGrid,
   loadOptionsBarState,
   loadSelectionDisplayConfig,
   morphSelectionMask,
@@ -245,17 +241,6 @@ import {
   saveShortcutProfile,
 } from './utils/shortcutsRegistry';
 import { DEFAULT_EYEDROPPER_CONFIG } from './utils/eyedropperEngine';
-import {
-  applyPresetToDummiePose,
-  generateDummiePoseFromImageDataUrl,
-  interpolateDummiePoses,
-  retargetSpriteGridToPose,
-} from './utils/dummieRigEngine';
-import {
-  analyzeProjectContext,
-  pixelsToGrid,
-  validateAndCleanAiPixelGrid,
-} from './utils/projectContextAi';
 import {
   applyHQScaleInCanvas,
   applyTransformToGrid,
@@ -368,10 +353,16 @@ import {
 import { parseAnyLospecText } from './utils/lospecImporter';
 import {
   TiledLayerStore,
+  getTiledStore,
   isLayerTiled,
   registerTiledStore,
   shouldUseTiledStorage,
 } from './utils/tiledImageEngine';
+import {
+  createPresetDummiePose,
+  transferPoseToSpriteGrid,
+} from './utils/dummie25dEngine';
+import { ImportedReferenceSession } from './utils/dummieReferenceEngine';
 import {
   loadStartupPreferences,
   saveStartupPreferences,
@@ -816,9 +807,6 @@ export default function App() {
   const [shapeRasterPolicy, setShapeRasterPolicy] = useState<ShapeRasterConfirmMode>('keep_editable');
   const [symmetryBarActive, setSymmetryBarActive] = useState<boolean>(false);
   const [activeFilterSession, setActiveFilterSession] = useState<ActiveFilterBarSession | null>(null);
-  const [aiBarActive, setAiBarActive] = useState<boolean>(false);
-  const [quickAiOptions, setQuickAiOptions] = useState<QuickAiBarOptions>(DEFAULT_QUICK_AI_OPTIONS);
-  const [isGeneratingQuickAi, setIsGeneratingQuickAi] = useState<boolean>(false);
 
   const handleChangeShapeConfig = useCallback((next: ShapeToolConfig) => {
     setShapeConfig(next);
@@ -857,7 +845,6 @@ export default function App() {
 
   const handleSelectTool = useCallback((tool: ToolType) => {
     setSymmetryBarActive(false);
-    setAiBarActive(false);
     if (tool === 'canvas_edit') {
       setActiveTool((curr) => {
         if (curr !== 'canvas_edit') {
@@ -1010,7 +997,7 @@ export default function App() {
   const [forceOpenCurvesNonce, setForceOpenCurvesNonce] = useState<number>(0);
   const [toolGuideFocusSearchNonce, setToolGuideFocusSearchNonce] = useState<number>(0);
   const [lastActiveUiContext, setLastActiveUiContext] = useState<
-    'canvas' | 'layers' | 'timeline' | 'references' | 'library' | 'poses' | 'keyframes' | 'guides'
+    'canvas' | 'layers' | 'timeline' | 'references' | 'library' | 'keyframes' | 'guides'
   >('canvas');
   const [smartDeleteModalState, setSmartDeleteModalState] = useState<{
     candidates: SmartDeleteCandidate[];
@@ -1243,6 +1230,22 @@ export default function App() {
     distance: 26,
     showHurtbox: true,
   });
+
+  // 2.5D Articulated Dummie Manikin State (Default 3/4 view)
+  const [dummiePose, setDummiePose] = useState<DummiePose>(() => createPresetDummiePose('idle'));
+  const handleChangeDummiePose = useCallback((next: DummiePose, _commitHistory?: boolean) => {
+    setDummiePose(next);
+  }, []);
+
+  // Shared Reference Analysis, Motion Transfer & Inbetweens state
+  const [refAnalysisSession, setRefAnalysisSession] = useState<ImportedReferenceSession | null>(null);
+  const [activeRefAnalysisIndex, setActiveRefAnalysisIndex] = useState<number>(0);
+  const [inbetweenPoseA, setInbetweenPoseA] = useState<DummiePose>(() =>
+    createPresetDummiePose('idle')
+  );
+  const [inbetweenPoseB, setInbetweenPoseB] = useState<DummiePose>(() =>
+    createPresetDummiePose('attack')
+  );
 
   // Fighting Game Hitstop & Screen Shake (synced with CameraShakeConfig)
   const [combatFx, setCombatFx] = useState<CombatFxConfig>({
@@ -1652,44 +1655,14 @@ export default function App() {
   const [lastSampledColor, setLastSampledColor] = useState<SampledColorInfo | null>(null);
   const [colorHistory, setColorHistory] = useState<string[]>(['#ffffff', '#eb4f46', '#38bdf8', '#fbbf24']);
 
-  // System 5: Intelligent 2D Pose Dummie & Dummie Master
-  const [dummiePose, setDummiePose] = useState<DummiePose>(() => applyPresetToDummiePose('male', 'idle'));
-  const [savedDummiePoses, setSavedDummiePoses] = useState<DummiePose[]>(() => {
-    try {
-      const raw = localStorage.getItem('pixelclash_saved_dummie_poses_v1');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
-  const [applyPoseModalOpen, setApplyPoseModalOpen] = useState<boolean>(false);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('pixelclash_saved_dummie_poses_v1', JSON.stringify(savedDummiePoses));
-    } catch {
-      // ignore
-    }
-  }, [savedDummiePoses]);
-
-  // System 6: AI Multi-Frame Destination Modal & Auto-Apply Bypass + Studio Console Logs
-  const [autoApplyAiAllFrames, setAutoApplyAiAllFrames] = useState<boolean>(false);
+  // Studio Console Logs
   const [studioLogs, setStudioLogs] = useState<string[]>([
-    'PixelClash Studio iniciado · Modo Modular 28 Paneles listo.',
+    'PixelClash Studio iniciado · Modo Modular listo.',
   ]);
   const appendStudioLog = useCallback((msg: string) => {
     const stamp = new Date().toLocaleTimeString('es-ES', { hour12: false });
     setStudioLogs((prev) => [`[${stamp}] ${msg}`, ...prev].slice(0, 60));
   }, []);
-  const [pendingAiInsert, setPendingAiInsert] = useState<{
-    title: string;
-    defaultLayerName: string;
-    sequenceGrids: (string | null)[][][];
-    groupName?: string;
-    groupColor?: string;
-    insertAtBottom?: boolean;
-    hitboxes?: Hitbox[];
-  } | null>(null);
 
   // Local Autosave Recovery State
   const AUTOSAVE_STORAGE_KEY = 'pixelclash_autosave_pcs_v1';
@@ -2101,11 +2074,9 @@ export default function App() {
     references: ReferenceItem[];
     referenceGroups: ReferenceGroup[];
     userLibraryItems: AssetLibraryItem[];
-    savedDummiePoses: DummiePose[];
     timelineMarkers: TimelineMarker[];
     cameraKeyframes: CameraKeyframe[];
     actionTags: ActionTag[];
-    dummiePose: DummiePose;
     symmetryConfig: SymmetryConfig;
     guides: CanvasGuide[];
     showPivot: boolean;
@@ -2131,16 +2102,12 @@ export default function App() {
   referenceGroupsRef.current = referenceGroups;
   const userLibraryItemsRef = useRef<AssetLibraryItem[]>(userLibraryItems);
   userLibraryItemsRef.current = userLibraryItems;
-  const savedDummiePosesRef = useRef<DummiePose[]>(savedDummiePoses);
-  savedDummiePosesRef.current = savedDummiePoses;
   const timelineMarkersRef = useRef<TimelineMarker[]>(timelineMarkers);
   timelineMarkersRef.current = timelineMarkers;
   const cameraKeyframesRef = useRef<CameraKeyframe[]>(cameraKeyframes);
   cameraKeyframesRef.current = cameraKeyframes;
   const actionTagsRef = useRef<ActionTag[]>(actionTags);
   actionTagsRef.current = actionTags;
-  const dummiePoseRef = useRef<DummiePose>(dummiePose);
-  dummiePoseRef.current = dummiePose;
   const symmetryConfigRef = useRef<SymmetryConfig>(symmetryConfig);
   symmetryConfigRef.current = symmetryConfig;
   const guidesRef = useRef<CanvasGuide[]>(guides);
@@ -2173,11 +2140,9 @@ export default function App() {
       references: JSON.parse(JSON.stringify(override?.references ?? referencesRef.current)),
       referenceGroups: JSON.parse(JSON.stringify(override?.referenceGroups ?? referenceGroupsRef.current)),
       userLibraryItems: JSON.parse(JSON.stringify(override?.userLibraryItems ?? userLibraryItemsRef.current)),
-      savedDummiePoses: JSON.parse(JSON.stringify(override?.savedDummiePoses ?? savedDummiePosesRef.current)),
       timelineMarkers: JSON.parse(JSON.stringify(override?.timelineMarkers ?? timelineMarkersRef.current)),
       cameraKeyframes: JSON.parse(JSON.stringify(override?.cameraKeyframes ?? cameraKeyframesRef.current)),
       actionTags: JSON.parse(JSON.stringify(override?.actionTags ?? actionTagsRef.current)),
-      dummiePose: JSON.parse(JSON.stringify(override?.dummiePose ?? dummiePoseRef.current)),
       symmetryConfig: JSON.parse(JSON.stringify(override?.symmetryConfig ?? symmetryConfigRef.current)),
       guides: JSON.parse(JSON.stringify(override?.guides ?? guidesRef.current)),
       showPivot: override?.showPivot ?? showPivotRef.current,
@@ -2258,11 +2223,9 @@ export default function App() {
     const restoredRefs: ReferenceItem[] = JSON.parse(JSON.stringify(snap.references));
     const restoredRefGroups: ReferenceGroup[] = JSON.parse(JSON.stringify(snap.referenceGroups || []));
     const restoredAssets: AssetLibraryItem[] = JSON.parse(JSON.stringify(snap.userLibraryItems || []));
-    const restoredPoses: DummiePose[] = JSON.parse(JSON.stringify(snap.savedDummiePoses || []));
     const restoredMarkers: TimelineMarker[] = JSON.parse(JSON.stringify(snap.timelineMarkers || []));
     const restoredCamKfs: CameraKeyframe[] = JSON.parse(JSON.stringify(snap.cameraKeyframes || []));
     const restoredTags: ActionTag[] = JSON.parse(JSON.stringify(snap.actionTags || []));
-    const restoredPose: DummiePose = JSON.parse(JSON.stringify(snap.dummiePose));
     const restoredSym: SymmetryConfig = JSON.parse(JSON.stringify(snap.symmetryConfig));
     const restoredGuides: CanvasGuide[] = JSON.parse(JSON.stringify(snap.guides || []));
     const safeFrameIdx = Math.max(0, Math.min(restoredFrames.length - 1, snap.currentFrameIndex));
@@ -2274,11 +2237,9 @@ export default function App() {
     referencesRef.current = restoredRefs;
     referenceGroupsRef.current = restoredRefGroups;
     userLibraryItemsRef.current = restoredAssets;
-    savedDummiePosesRef.current = restoredPoses;
     timelineMarkersRef.current = restoredMarkers;
     cameraKeyframesRef.current = restoredCamKfs;
     actionTagsRef.current = restoredTags;
-    dummiePoseRef.current = restoredPose;
     symmetryConfigRef.current = restoredSym;
     guidesRef.current = restoredGuides;
     showPivotRef.current = Boolean(snap.showPivot);
@@ -2300,11 +2261,9 @@ export default function App() {
     setReferences(restoredRefs);
     setReferenceGroups(restoredRefGroups);
     setUserLibraryItems(restoredAssets);
-    setSavedDummiePoses(restoredPoses);
     setTimelineMarkers(restoredMarkers);
     setCameraKeyframes(restoredCamKfs);
     setActionTags(restoredTags);
-    setDummiePose(restoredPose);
     setSymmetryConfig(restoredSym);
     setSymmetryEnabled(Boolean(restoredSym.enabled && restoredSym.mode !== 'none'));
     setGuides(restoredGuides);
@@ -5892,476 +5851,6 @@ export default function App() {
     pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: 0 });
   };
 
-  // System 6: Helper to apply AI / Pose / Generated content non-destructively to chosen frame scopes
-  const applyAiInsertConfig = useCallback(
-    (
-      config: AiInsertConfig,
-      sequenceGrids: (string | null)[][][],
-      fallbackHitboxes?: Hitbox[]
-    ) => {
-      const targetFramesSet = new Set<number>();
-      if (config.destination === 'current_frame') {
-        targetFramesSet.add(currentFrameIndex);
-      } else if (config.destination === 'all_frames' || config.destination === 'global_layer') {
-        frames.forEach((_, idx) => targetFramesSet.add(idx));
-      } else if (config.destination === 'selected_frames') {
-        const sel = selectedFrameIndices.length > 0 ? selectedFrameIndices : [currentFrameIndex];
-        sel.forEach((idx) => targetFramesSet.add(idx));
-      } else if (config.destination === 'range') {
-        const s = Math.max(0, Math.min(frames.length - 1, config.rangeStart - 1));
-        const e = Math.max(s, Math.min(frames.length - 1, config.rangeEnd - 1));
-        for (let i = s; i <= e; i++) targetFramesSet.add(i);
-      }
-
-      let nextGroups = layerGroupsRef.current;
-      let targetGroupId: string | null = activeGroupId || currentLayer?.groupId || null;
-      if (config.wrapInGroup && config.groupName) {
-        const existingGroup = nextGroups.find(
-          (g) => g.name.toLowerCase() === config.groupName!.toLowerCase()
-        );
-        if (existingGroup) {
-          targetGroupId = existingGroup.id;
-        } else {
-          const newGId = `group-ai-${Date.now()}`;
-          const newGroup: LayerGroup = {
-            id: newGId,
-            name: config.groupName,
-            color: config.groupColor || '#a855f7',
-            category: 'VFX',
-            frameIndices: [...targetFramesSet],
-            collapsed: false,
-            visible: true,
-            locked: false,
-            playbackMode: 'loop',
-            fps: animationFps,
-          };
-          nextGroups = [...nextGroups, newGroup];
-          layerGroupsRef.current = nextGroups;
-          setLayerGroups(nextGroups);
-          targetGroupId = newGId;
-        }
-      }
-
-      const sharedGlobalId = config.destination === 'global_layer' ? `layer-global-ai-${Date.now()}` : null;
-      const nextFrames = [...framesRef.current];
-      let finalFrames: Frame[];
-
-      if (config.destination === 'global_layer') {
-        const baseGrid = sequenceGrids[0] || createEmptyGrid(canvasWidth, canvasHeight);
-        const globalLayer: Layer = {
-          id: sharedGlobalId!,
-          name: config.layerName || 'Capa Global IA',
-          visible: true,
-          locked: false,
-          opacity: 1,
-          fillOpacity: 1,
-          blendMode: 'normal',
-          layerType: 'ai',
-          isGlobal: true,
-          groupId: targetGroupId,
-          pixels: baseGrid.map((r) => [...r]),
-        };
-        finalFrames = syncGlobalLayerAcrossFrames(nextFrames, globalLayer);
-      } else if (sequenceGrids.length > 1) {
-        sequenceGrids.forEach((grid, stepIdx) => {
-          const targetIdx = currentFrameIndex + stepIdx;
-          if (targetIdx >= nextFrames.length) {
-            const basePrev = nextFrames[targetIdx - 1] || nextFrames[0];
-            nextFrames.push({
-              id: `frame-vfx-${Date.now()}-${stepIdx}`,
-              name: `${basePrev.name} (IA #${stepIdx + 1})`,
-              durationTicks: 6,
-              durationMs: 100,
-              phase: 'neutral',
-              hitboxes: [],
-              layers: basePrev.layers.map((l) =>
-                l.isGlobal
-                  ? JSON.parse(JSON.stringify(l))
-                  : { ...JSON.parse(JSON.stringify(l)), id: `layer-${Date.now()}-${Math.random()}` }
-              ),
-            });
-          }
-          const tf = nextFrames[targetIdx];
-          const newLayer: Layer = {
-            id: `layer-ai-${Date.now()}-${stepIdx}`,
-            name: `${config.layerName} #${stepIdx + 1}`,
-            visible: true,
-            locked: false,
-            opacity: 1,
-            fillOpacity: 1,
-            blendMode: 'normal',
-            layerType: 'ai',
-            groupId: targetGroupId,
-            pixels: grid.map((r) => [...r]),
-          };
-          const nextHbs = [...(tf.hitboxes || [])];
-          if (fallbackHitboxes?.length && (stepIdx === 1 || stepIdx === 2)) {
-            nextHbs.push(...fallbackHitboxes.map((h) => ({ ...h, id: `hb-ai-${Date.now()}-${stepIdx}` })));
-          }
-          nextFrames[targetIdx] = {
-            ...tf,
-            layers: config.insertAtBottom ? [newLayer, ...tf.layers] : [...tf.layers, newLayer],
-            hitboxes: nextHbs,
-          };
-        });
-        finalFrames = nextFrames;
-      } else {
-        const singleGrid = sequenceGrids[0] || createEmptyGrid(canvasWidth, canvasHeight);
-        finalFrames = nextFrames.map((tf, fIdx) => {
-          if (!targetFramesSet.has(fIdx)) return tf;
-          const newLayer: Layer = {
-            id: `layer-ai-${Date.now()}-${fIdx}-${Math.random().toString(36).slice(2, 5)}`,
-            name: config.layerName || 'Resultado IA',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            fillOpacity: 1,
-            blendMode: 'normal',
-            layerType: 'ai',
-            groupId: targetGroupId,
-            colorTag: config.insertAtBottom ? '#10b981' : undefined,
-            pixels: singleGrid.map((r) => [...r]),
-          };
-          const nextHbs =
-            fIdx === currentFrameIndex && fallbackHitboxes?.length
-              ? [...(tf.hitboxes || []), ...fallbackHitboxes]
-              : tf.hitboxes || [];
-          return {
-            ...tf,
-            layers: config.insertAtBottom ? [newLayer, ...tf.layers] : [...tf.layers, newLayer],
-            hitboxes: nextHbs,
-          };
-        });
-      }
-
-      framesRef.current = finalFrames;
-      setFrames(finalFrames);
-      pushHistorySnapshot({ frames: finalFrames, layerGroups: nextGroups });
-
-      setImportNotification(
-        `¡"${config.layerName}" añadido sin sobrescribir capas (${config.destination === 'global_layer' ? 'Capa Global' : `${targetFramesSet.size} frame(s)`})!`
-      );
-      setTimeout(() => setImportNotification(null), 3500);
-    },
-    [
-      currentFrameIndex,
-      frames,
-      selectedFrameIndices,
-      activeGroupId,
-      currentLayer?.groupId,
-      animationFps,
-      canvasWidth,
-      canvasHeight,
-      syncGlobalLayerAcrossFrames,
-      pushHistorySnapshot,
-    ]
-  );
-
-  // Inject AI VFX (Always creates new independent layers, respects destination choice)
-  const handleInjectAiVfx = (
-    pixelsOrFrames: { x: number; y: number; color: string }[] | { x: number; y: number; color: string }[][],
-    vfxName: string,
-    hitbox?: { x: number; y: number; width: number; height: number },
-    _targetMode: 'modify' | 'new_layer' = 'new_layer',
-    wrapInGroup: boolean = true,
-    groupName?: string,
-    groupColor?: string
-  ) => {
-    const isSequence = Array.isArray(pixelsOrFrames[0]);
-    const rawSeq: { x: number; y: number; color: string }[][] = isSequence
-      ? (pixelsOrFrames as { x: number; y: number; color: string }[][])
-      : [pixelsOrFrames as { x: number; y: number; color: string }[]];
-
-    const sequenceGrids = rawSeq.map((pts) => {
-      const g = createEmptyGrid(canvasWidth, canvasHeight);
-      pts.forEach((p) => {
-        if (p.x >= 0 && p.x < canvasWidth && p.y >= 0 && p.y < canvasHeight) {
-          g[p.y][p.x] = p.color;
-        }
-      });
-      return g;
-    });
-
-    const hbList: Hitbox[] | undefined = hitbox
-      ? [
-          {
-            id: `hb-vfx-${Date.now()}`,
-            type: 'hitbox',
-            x: Math.max(0, hitbox.x),
-            y: Math.max(0, hitbox.y),
-            w: Math.min(canvasWidth - hitbox.x, hitbox.width || 8),
-            h: Math.min(canvasHeight - hitbox.y, hitbox.height || 6),
-            name: `${vfxName} Hitbox`,
-          },
-        ]
-      : undefined;
-
-    if (autoApplyAiAllFrames || sequenceGrids.length > 1) {
-      applyAiInsertConfig(
-        {
-          destination: sequenceGrids.length > 1 ? 'current_frame' : 'all_frames',
-          rangeStart: 1,
-          rangeEnd: frames.length,
-          selectedFrameIndices,
-          layerName: vfxName,
-          wrapInGroup,
-          groupName: groupName || `[FX] ${vfxName}`,
-          groupColor: groupColor || '#a855f7',
-        },
-        sequenceGrids,
-        hbList
-      );
-      return;
-    }
-
-    setPendingAiInsert({
-      title: `Insertar VFX IA: ${vfxName}`,
-      defaultLayerName: vfxName,
-      sequenceGrids,
-      groupName: groupName || `[FX] ${vfxName}`,
-      groupColor: groupColor || '#a855f7',
-      hitboxes: hbList,
-    });
-  };
-
-  // Apply Multimodal Frame Remix (Non-destructive: always creates independent layer via destination modal)
-  const handleApplyFrameRemix = (
-    pixels: { x: number; y: number; color: string }[],
-    newHitboxes?: any[],
-    _targetMode: 'modify' | 'new_layer' = 'new_layer',
-    wrapInGroup: boolean = false
-  ) => {
-    const grid = createEmptyGrid(canvasWidth, canvasHeight);
-    pixels.forEach((p) => {
-      if (p.x >= 0 && p.x < canvasWidth && p.y >= 0 && p.y < canvasHeight) {
-        grid[p.y][p.x] = p.color;
-      }
-    });
-
-    const hbList: Hitbox[] | undefined = newHitboxes?.map((hb, i) => ({
-      id: `hb-remix-${Date.now()}-${i}`,
-      type: hb.type || 'hitbox',
-      x: Math.max(0, hb.x),
-      y: Math.max(0, hb.y),
-      w: Math.min(canvasWidth - hb.x, hb.width || 8),
-      h: Math.min(canvasHeight - hb.y, hb.height || 8),
-      name: hb.name || 'Remix Hitbox',
-    }));
-
-    if (autoApplyAiAllFrames) {
-      applyAiInsertConfig(
-        {
-          destination: 'all_frames',
-          rangeStart: 1,
-          rangeEnd: frames.length,
-          selectedFrameIndices,
-          layerName: 'Remix IA',
-          wrapInGroup,
-          groupName: wrapInGroup ? '[IA] Remix' : undefined,
-        },
-        [grid],
-        hbList
-      );
-      return;
-    }
-
-    setPendingAiInsert({
-      title: 'Insertar Resultado Remix IA',
-      defaultLayerName: 'Remix IA',
-      sequenceGrids: [grid],
-      groupName: wrapInGroup ? '[IA] Remix' : undefined,
-      hitboxes: hbList,
-    });
-  };
-
-  // AI In-Between Frame Interpolator
-  const handleGenerateInBetween = async (frameAIndex: number, frameBIndex: number) => {
-    const frameA = frames[frameAIndex];
-    const frameB = frames[frameBIndex];
-    if (!frameA || !frameB) return;
-
-    setImportNotification(`Interpolando movimiento entre Frame #${frameAIndex + 1} y Frame #${frameBIndex + 1}...`);
-
-    const canvasA = frameToCanvas(frameA, canvasWidth, canvasHeight, 1);
-    const canvasB = frameToCanvas(frameB, canvasWidth, canvasHeight, 1);
-    const frameABase64 = canvasA.toDataURL('image/png');
-    const frameBBase64 = canvasB.toDataURL('image/png');
-
-    try {
-      const res = await fetch('/api/ai/tween-frame', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          frameABase64,
-          frameBBase64,
-          moveName: projectName,
-          width: canvasWidth,
-          height: canvasHeight,
-        }),
-      });
-      const data = await res.json();
-
-      let newPixels = createEmptyGrid(canvasWidth, canvasHeight);
-      if (data.pixels && Array.isArray(data.pixels)) {
-        newPixels = pixelsToGrid(data.pixels, canvasWidth, canvasHeight);
-      } else {
-        // Smart motion blend fallback
-        const gridA = frameA.layers[0]?.pixels;
-        const gridB = frameB.layers[0]?.pixels;
-        for (let y = 0; y < canvasHeight; y++) {
-          for (let x = 0; x < canvasWidth; x++) {
-            const colA = gridA?.[y]?.[x];
-            const colB = gridB?.[y]?.[x];
-            if (colA && colB) newPixels[y][x] = colA;
-            else if (colA) newPixels[y][x] = colA;
-            else if (colB) newPixels[y][x] = colB;
-          }
-        }
-      }
-      newPixels = validateAndCleanAiPixelGrid(newPixels, 'sprite', {
-        targetPalette: activePaletteColors,
-        coherenceLevel: 'high',
-        repairOutlines: true,
-      }).grid;
-
-      const newFrame: Frame = {
-        id: `frame-inbetween-${Date.now()}`,
-        name: `In-Between (${frameAIndex + 1} ➔ ${frameBIndex + 1})`,
-        durationTicks: 3,
-        phase: 'active',
-        hitboxes: data.hitbox ? [
-          {
-            id: `hb-tween-${Date.now()}`,
-            type: 'hitbox',
-            x: data.hitbox.x || 10,
-            y: data.hitbox.y || 10,
-            w: data.hitbox.width || 12,
-            h: data.hitbox.height || 10,
-            name: 'In-Between Hitbox'
-          }
-        ] : (frameA.hitboxes || []),
-        layers: [
-          {
-            id: `layer-tween-${Date.now()}`,
-            name: 'Capa In-Between',
-            visible: true,
-            locked: false,
-            opacity: 1,
-            pixels: newPixels,
-          }
-        ]
-      };
-
-      const insertIndex = Math.min(frameAIndex, frameBIndex) + 1;
-      const nextFrames = [...frames];
-      nextFrames.splice(insertIndex, 0, newFrame);
-      setFrames(nextFrames);
-      setCurrentFrameIndex(insertIndex);
-      pushHistory(nextFrames);
-      setImportNotification(`¡Fotograma intermedio (In-Between) insertado con éxito en #${insertIndex + 1}!`);
-      setTimeout(() => setImportNotification(null), 4000);
-    } catch (err: any) {
-      console.error('Error generating in-between:', err);
-      setImportNotification('Interpolación completada con fallback local.');
-      setTimeout(() => setImportNotification(null), 4000);
-    }
-  };
-
-  const handleInsertInBetweenSequence = (
-    insertAfterIndex: number,
-    grids: (string | null)[][][],
-    labelPrefix: string = 'In-Between'
-  ) => {
-    if (!grids || grids.length === 0) return;
-    const baseInsert = Math.max(0, Math.min(frames.length, insertAfterIndex + 1));
-    const ts = Date.now();
-    const newFrames: Frame[] = grids.map((grid, idx) => ({
-      id: `frame-inbetween-${ts}-${idx}`,
-      name: `${labelPrefix} #${idx + 1}`,
-      durationTicks: 3,
-      phase: 'active',
-      hitboxes: frames[insertAfterIndex]?.hitboxes ? [...frames[insertAfterIndex].hitboxes] : [],
-      layers: [
-        {
-          id: `layer-tween-${ts}-${idx}`,
-          name: `${labelPrefix} ${idx + 1}`,
-          visible: true,
-          locked: false,
-          opacity: 1,
-          pixels: grid,
-        },
-      ],
-    }));
-
-    const nextFrames = [...frames];
-    nextFrames.splice(baseInsert, 0, ...newFrames);
-    setFrames(nextFrames);
-    setCurrentFrameIndex(baseInsert);
-    pushHistory(nextFrames);
-    setImportNotification(`¡${newFrames.length} fotograma(s) intermedio(s) insertado(s) en la línea de tiempo!`);
-    setTimeout(() => setImportNotification(null), 4000);
-  };
-
-  const handleInsertAnimationFrames = (
-    grids: (string | null)[][][],
-    labelPrefix: string,
-    insertMode: 'append_frames' | 'overlay_layers'
-  ) => {
-    if (!grids || grids.length === 0) return;
-    const ts = Date.now();
-    if (insertMode === 'overlay_layers') {
-      const nextFrames = frames.map((f, fIdx) => {
-        const grid = grids[fIdx % grids.length];
-        if (!grid) return f;
-        return {
-          ...f,
-          layers: [
-            ...f.layers,
-            {
-              id: `layer-ai-anim-${ts}-${fIdx}`,
-              name: `${labelPrefix} #${(fIdx % grids.length) + 1}`,
-              visible: true,
-              locked: false,
-              opacity: 1,
-              pixels: grid,
-            },
-          ],
-        };
-      });
-      setFrames(nextFrames);
-      pushHistory(nextFrames);
-      setImportNotification(`Secuencia IA añadida como capas sobre ${nextFrames.length} frames.`);
-      setTimeout(() => setImportNotification(null), 4000);
-      return;
-    }
-
-    const insertPos = Math.min(frames.length, currentFrameIndex + 1);
-    const createdFrames: Frame[] = grids.map((grid, idx) => ({
-      id: `frame-ai-anim-${ts}-${idx}`,
-      name: `${labelPrefix} ${idx + 1}`,
-      durationTicks: 4,
-      phase: idx === 0 ? 'startup' : idx === grids.length - 1 ? 'recovery' : 'active',
-      hitboxes: [],
-      layers: [
-        {
-          id: `layer-ai-anim-${ts}-${idx}`,
-          name: `${labelPrefix} #${idx + 1}`,
-          visible: true,
-          locked: false,
-          opacity: 1,
-          pixels: grid,
-        },
-      ],
-    }));
-    const nextFrames = [...frames];
-    nextFrames.splice(insertPos, 0, ...createdFrames);
-    setFrames(nextFrames);
-    setCurrentFrameIndex(insertPos);
-    pushHistory(nextFrames);
-    setImportNotification(`¡${createdFrames.length} fotogramas de "${labelPrefix}" insertados en la secuencia!`);
-    setTimeout(() => setImportNotification(null), 4000);
-  };
-
   // Action Tags Handlers
   const handleCreateActionTag = (name: string, category: any, color: string) => {
     const newTag: ActionTag = {
@@ -6834,18 +6323,6 @@ export default function App() {
       }
     }
 
-    if (lastActiveUiContext === 'poses' && savedDummiePosesRef.current.length > 0) {
-      const targetPose = savedDummiePosesRef.current[0];
-      candidates.push({
-        id: `pose_${targetPose.id}`,
-        kind: 'pose',
-        label: `Pose guardada: ${targetPose.name}`,
-        detail: `Eliminar la pose guardada "${targetPose.name}" de tu colección Dummie.`,
-        affectedCount: 1,
-        requiresConfirmation: false,
-      });
-    }
-
     if (lastActiveUiContext === 'library' && userLibraryItemsRef.current.length > 0) {
       const targetAsset = userLibraryItemsRef.current[0];
       candidates.push({
@@ -7041,16 +6518,6 @@ export default function App() {
         }
         case 'frame_single': {
           handleDeleteFrame(currentFrameIndex);
-          break;
-        }
-        case 'pose': {
-          const targetPose = savedDummiePosesRef.current[0];
-          if (targetPose) {
-            const nextPoses = savedDummiePosesRef.current.filter((p) => p.id !== targetPose.id);
-            savedDummiePosesRef.current = nextPoses;
-            setSavedDummiePoses(nextPoses);
-            pushHistorySnapshot({ savedDummiePoses: nextPoses });
-          }
           break;
         }
         case 'asset': {
@@ -7389,109 +6856,6 @@ export default function App() {
       setTimeout(() => setImportNotification(null), 2500);
     },
     [currentFrameIndex, pushHistorySnapshot]
-  );
-
-  // System 5: Apply Intelligent 2D Pose Dummie Non-Destructive Result
-  const handleApplyDummiePoseResult = useCallback(
-    (resultGrid: (string | null)[][], config: DummieApplyConfig) => {
-      const prevFrames = framesRef.current;
-      const targetFramesSet = new Set<number>();
-      if (config.frameScope === 'current_frame') {
-        targetFramesSet.add(currentFrameIndex);
-      } else if (config.frameScope === 'specific_frame') {
-        targetFramesSet.add(Math.max(0, Math.min(prevFrames.length - 1, config.specificFrameIndex)));
-      } else if (config.frameScope === 'multiple_frames') {
-        const sel = config.selectedFrameIndices.length > 0 ? config.selectedFrameIndices : [currentFrameIndex];
-        sel.forEach((i) => targetFramesSet.add(i));
-      } else if (config.frameScope === 'all_frames') {
-        prevFrames.forEach((_, i) => targetFramesSet.add(i));
-      }
-
-      const activeGrp = currentLayer?.groupId ?? activeGroupId ?? null;
-
-      let nextFrames = prevFrames.map((f, fIdx) => {
-        if (!targetFramesSet.has(fIdx)) return f;
-        const newLayer: Layer = {
-          id: `layer-pose-${Date.now()}-${fIdx}`,
-          name: config.layerBaseName || `Pose ${dummiePose.name}`,
-          visible: true,
-          locked: false,
-          opacity: 1,
-          fillOpacity: 1,
-          blendMode: 'normal',
-          layerType: config.useAiRetarget ? 'ai' : 'raster',
-          groupId: activeGrp,
-          pixels: resultGrid.map((r) => [...r]),
-          keyframes: config.markAsKeyframes
-            ? [{ frameIndex: fIdx, offsetX: 0, offsetY: 0, scale: 1, opacity: 1, easing: 'ease-in-out', note: `Pose: ${dummiePose.name}` }]
-            : undefined,
-        };
-        return { ...f, layers: [...f.layers, newLayer] };
-      });
-
-      if (config.generateInBetweens && config.inBetweenCount > 0) {
-        const neutralPose = applyPresetToDummiePose(dummiePose.rigType, 'idle');
-        const sourceBaseGrid = currentLayer?.pixels || resultGrid;
-        const extraFrames: Frame[] = [];
-        for (let k = 1; k <= config.inBetweenCount; k++) {
-          const t = k / (config.inBetweenCount + 1);
-          const tweenPose = interpolateDummiePoses(neutralPose, dummiePose, t);
-          const tweenGrid = retargetSpriteGridToPose(
-            sourceBaseGrid,
-            tweenPose,
-            canvasWidth,
-            canvasHeight,
-            (config.aiAdaptationIntensity || 85) / 100,
-            config.pixelPerfectOutlines,
-            config.poseFidelity || 'high'
-          );
-          extraFrames.push({
-            id: `frame-pose-tween-${Date.now()}-${k}`,
-            name: `${dummiePose.name} Tween ${k}`,
-            durationTicks: 4,
-            durationMs: 66,
-            phase: 'neutral',
-            hitboxes: [],
-            layers: [
-              {
-                id: `layer-pose-tween-${Date.now()}-${k}`,
-                name: `${config.layerBaseName} (${Math.round(t * 100)}%)`,
-                visible: true,
-                locked: false,
-                opacity: 1,
-                fillOpacity: 1,
-                blendMode: 'normal',
-                groupId: activeGrp,
-                pixels: tweenGrid,
-              },
-            ],
-          });
-        }
-        nextFrames = [
-          ...nextFrames.slice(0, currentFrameIndex + 1),
-          ...extraFrames,
-          ...nextFrames.slice(currentFrameIndex + 1),
-        ];
-      }
-
-      framesRef.current = nextFrames;
-      setFrames(nextFrames);
-      pushHistorySnapshot({ frames: nextFrames });
-
-      setImportNotification(
-        `¡Pose "${dummiePose.name}" aplicada como nueva capa independiente sin alterar las originales!`
-      );
-      setTimeout(() => setImportNotification(null), 3500);
-    },
-    [
-      currentFrameIndex,
-      currentLayer,
-      activeGroupId,
-      dummiePose,
-      canvasWidth,
-      canvasHeight,
-      pushHistorySnapshot,
-    ]
   );
 
   // =========================================================
@@ -7903,35 +7267,6 @@ export default function App() {
         }
       }
 
-      if (dropX === undefined && dropY === undefined && groupName) {
-        if (autoApplyAiAllFrames) {
-          applyAiInsertConfig(
-            {
-              destination: 'all_frames',
-              rangeStart: 1,
-              rangeEnd: frames.length,
-              selectedFrameIndices,
-              layerName: name,
-              wrapInGroup: Boolean(groupName),
-              groupName,
-              groupColor,
-              insertAtBottom,
-            },
-            [fitted]
-          );
-          return;
-        }
-        setPendingAiInsert({
-          title: `Destino para "${name}"`,
-          defaultLayerName: name,
-          sequenceGrids: [fitted],
-          groupName,
-          groupColor,
-          insertAtBottom,
-        });
-        return;
-      }
-
       const targetGroupId: string | null = activeGroupId ?? currentLayer?.groupId ?? null;
       const newLayer: Layer = {
         id: `layer-gen-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -7967,10 +7302,6 @@ export default function App() {
     [
       canvasWidth,
       canvasHeight,
-      autoApplyAiAllFrames,
-      applyAiInsertConfig,
-      frames.length,
-      selectedFrameIndices,
       activeGroupId,
       currentLayer?.groupId,
       currentFrameIndex,
@@ -8118,12 +7449,6 @@ export default function App() {
     },
     [currentLayer, selection, canvasWidth, canvasHeight, handleSaveGridToLibrary]
   );
-
-  const handleAddAiLibraryItem = useCallback((item: AssetLibraryItem) => {
-    setUserLibraryItems((prev) => [item, ...prev]);
-    setImportNotification(`Elemento IA "${item.name}" guardado en tu librería.`);
-    setTimeout(() => setImportNotification(null), 3000);
-  }, []);
 
   const handleAddUploadedLibraryItem = useCallback((item: AssetLibraryItem) => {
     setUserLibraryItems((prev) => [item, ...prev]);
@@ -8291,25 +7616,6 @@ export default function App() {
       return next;
     });
   }, []);
-
-  const handleGenerateDummieFromReference = useCallback(
-    async (ref: ReferenceItem) => {
-      setImportNotification(`Analizando silueta de "${ref.name}" para Dummie...`);
-      const nextPose = await generateDummiePoseFromImageDataUrl(
-        ref.dataUrl,
-        dummiePoseRef.current.rigType,
-        ref.name
-      );
-      const visiblePose: DummiePose = { ...nextPose, overlayMode: 'canvas' };
-      dummiePoseRef.current = visiblePose;
-      setDummiePose(visiblePose);
-      handleFocusPanel('dummie');
-      pushHistorySnapshot({ dummiePose: visiblePose });
-      setImportNotification(`¡Pose Dummie generada desde "${ref.name}"!`);
-      setTimeout(() => setImportNotification(null), 3000);
-    },
-    [handleFocusPanel, pushHistorySnapshot]
-  );
 
   // Hybrid Timeline (After Effects Keyframes, Markers, Retiming, Copy Full Anim) & Fighting Studio Handlers
   const handleAddMarker = useCallback((frameIndex: number, label: string, color: string) => {
@@ -8705,6 +8011,672 @@ export default function App() {
     [canvasWidth, canvasHeight, currentFrameIndex, pushHistorySnapshot]
   );
 
+  const handleTransferDummiePoseToCharacter = useCallback(
+    (targetPoses: DummiePose[], options: DummiePoseTransferOptions) => {
+      if (!targetPoses || targetPoses.length === 0) return;
+      const curFrames = framesRef.current;
+      const activeFr = curFrames[currentFrameIndex];
+      const activeLyr = activeFr?.layers[currentLayerIndex];
+      if (!activeFr || !activeLyr) return;
+
+      let srcGrid: (string | null)[][] = activeLyr.pixels || [];
+      if (activeLyr.tiledStoreId) {
+        const store = getTiledStore(activeLyr.tiledStoreId);
+        if (store) {
+          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
+          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
+        }
+      }
+      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
+      if (!hasPixels) {
+        setImportNotification('La capa seleccionada está vacía; dibuja o selecciona un personaje primero.');
+        setTimeout(() => setImportNotification(null), 2800);
+        return;
+      }
+
+      const sourcePose = options.sourcePose || createPresetDummiePose('idle');
+      const stamp = Date.now();
+      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
+        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+          const store = new TiledLayerStore(canvasWidth, canvasHeight);
+          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
+          const tiledStoreId = registerTiledStore(store);
+          return {
+            id: `layer-pose-${stamp}-${idxSuffix}`,
+            name,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            layerType: 'raster',
+            pixels: [],
+            tiledStoreId,
+            tiledRevision: 1,
+            groupId: activeLyr.groupId || null,
+          };
+        }
+        return {
+          id: `layer-pose-${stamp}-${idxSuffix}`,
+          name,
+          visible: true,
+          locked: false,
+          opacity: 1,
+          fillOpacity: 1,
+          blendMode: 'normal',
+          layerType: 'raster',
+          pixels: grid,
+          groupId: activeLyr.groupId || null,
+        };
+      };
+
+      if (targetPoses.length === 1 || options.scope === 'current_frame') {
+        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, targetPoses[0], {
+          cleanOutlines: options.pixelCleanOutlines,
+          depthAware: options.depthAwareOcclusion,
+        });
+        const newLayer = buildLayerFromGrid(
+          transferredGrid,
+          `${options.layerNamePrefix || 'Pose Adaptada'} (${targetPoses[0].name || '2.5D'})`,
+          0
+        );
+        const insertAt = Math.min(activeFr.layers.length, currentLayerIndex + 1);
+        const updatedFrames = curFrames.map((f, fIdx) => {
+          if (fIdx !== currentFrameIndex) return f;
+          const nextLayers = [...f.layers];
+          nextLayers.splice(insertAt, 0, newLayer);
+          return { ...f, layers: nextLayers };
+        });
+        framesRef.current = updatedFrames;
+        setFrames(updatedFrames);
+        setCurrentLayerIndex(insertAt);
+        pushHistorySnapshot({ frames: updatedFrames, currentLayerIndex: insertAt });
+        setImportNotification(`Pose transferida de forma no destructiva en nueva capa "${newLayer.name}".`);
+        setTimeout(() => setImportNotification(null), 2800);
+        return;
+      }
+
+      // Multi-frame non-destructive sequence transfer
+      const nextFrames = [...curFrames];
+      const baseDurMs = Math.max(40, Math.round(1000 / Math.max(1, animationFps)));
+      const baseTicks = Math.max(1, Math.round((baseDurMs / 1000) * 60));
+
+      targetPoses.forEach((tPose, seqIdx) => {
+        const targetFrameIdx = currentFrameIndex + seqIdx;
+        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, tPose, {
+          cleanOutlines: options.pixelCleanOutlines,
+          depthAware: options.depthAwareOcclusion,
+        });
+        const newLayer = buildLayerFromGrid(
+          transferredGrid,
+          `${options.layerNamePrefix || 'Pose Seq'} #${seqIdx + 1}`,
+          seqIdx
+        );
+
+        if (targetFrameIdx < nextFrames.length) {
+          const existingFr = nextFrames[targetFrameIdx];
+          nextFrames[targetFrameIdx] = {
+            ...existingFr,
+            layers: [...existingFr.layers, newLayer],
+          };
+        } else {
+          nextFrames.push({
+            id: `frame-pose-${stamp}-${seqIdx}`,
+            name: `Pose #${seqIdx + 1}`,
+            durationMs: baseDurMs,
+            durationTicks: baseTicks,
+            phase: 'active',
+            layers: [newLayer],
+            hitboxes: [],
+          });
+        }
+      });
+
+      framesRef.current = nextFrames;
+      setFrames(nextFrames);
+      pushHistorySnapshot({ frames: nextFrames });
+      setImportNotification(`Secuencia de ${targetPoses.length} poses transferida sin alterar el original.`);
+      setTimeout(() => setImportNotification(null), 3000);
+    },
+    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
+  );
+
+  const handleCommitMotionTransferFrames = useCallback(
+    (
+      items: { pose: DummiePose; delayMs: number; name: string }[],
+      options: MotionTransferOptions
+    ) => {
+      if (!items || items.length === 0) return;
+      const curFrames = framesRef.current;
+      const activeFr = curFrames[currentFrameIndex];
+      const layerIdx =
+        options.targetLayerIndex !== undefined
+          ? Math.max(0, Math.min((activeFr?.layers.length || 1) - 1, options.targetLayerIndex))
+          : currentLayerIndex;
+      const activeLyr = activeFr?.layers[layerIdx];
+      if (!activeFr || !activeLyr) return;
+
+      let srcGrid: (string | null)[][] = activeLyr.pixels || [];
+      if (activeLyr.tiledStoreId) {
+        const store = getTiledStore(activeLyr.tiledStoreId);
+        if (store) {
+          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
+          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
+        }
+      }
+      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
+      if (!hasPixels) {
+        setImportNotification('Selecciona una capa de personaje con píxeles antes de transferir el movimiento.');
+        setTimeout(() => setImportNotification(null), 2800);
+        return;
+      }
+
+      const sourcePose = options.sourcePose || createPresetDummiePose('idle');
+      const stamp = Date.now();
+      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
+        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+          const store = new TiledLayerStore(canvasWidth, canvasHeight);
+          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
+          const tiledStoreId = registerTiledStore(store);
+          return {
+            id: `layer-mt-${stamp}-${idxSuffix}`,
+            name,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            layerType: 'raster',
+            pixels: [],
+            tiledStoreId,
+            tiledRevision: 1,
+            groupId: activeLyr.groupId || null,
+          };
+        }
+        return {
+          id: `layer-mt-${stamp}-${idxSuffix}`,
+          name,
+          visible: true,
+          locked: false,
+          opacity: 1,
+          fillOpacity: 1,
+          blendMode: 'normal',
+          layerType: 'raster',
+          pixels: grid,
+          groupId: activeLyr.groupId || null,
+        };
+      };
+
+      const createdFrames: Frame[] = items.map((item, idx) => {
+        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, item.pose, {
+          cleanOutlines: options.pixelCleanOutlines,
+          depthAware: options.depthAwareOcclusion,
+        });
+        const newLayer = buildLayerFromGrid(
+          transferredGrid,
+          `${options.layerNamePrefix || 'Motion'} #${idx + 1}`,
+          idx
+        );
+        const durMs = Math.max(30, Math.round(item.delayMs || 1000 / Math.max(1, animationFps)));
+        const durTicks = Math.max(1, Math.round((durMs / 1000) * 60));
+        return {
+          id: `frame-mt-${stamp}-${idx}`,
+          name: item.name || `Motion #${idx + 1}`,
+          durationMs: durMs,
+          durationTicks: durTicks,
+          phase: 'active',
+          layers: [newLayer],
+          hitboxes: [],
+        };
+      });
+
+      const nextFrames = [...curFrames];
+      const insertIndex = Math.min(nextFrames.length, currentFrameIndex + 1);
+      nextFrames.splice(insertIndex, 0, ...createdFrames);
+
+      framesRef.current = nextFrames;
+      setFrames(nextFrames);
+      setCurrentFrameIndex(insertIndex);
+      setCurrentLayerIndex(0);
+      pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: insertIndex, currentLayerIndex: 0 });
+      setImportNotification(
+        `Transferencia completada: ${createdFrames.length} frames nuevos añadidos sin sobrescribir el original.`
+      );
+      setTimeout(() => setImportNotification(null), 3200);
+    },
+    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
+  );
+
+  const handleCommitInbetweenFrames = useCallback(
+    (
+      framesData: {
+        pose: DummiePose;
+        durationMs: number;
+        name: string;
+        grid?: (string | null)[][];
+      }[]
+    ) => {
+      if (!framesData || framesData.length === 0) return;
+      const curFrames = framesRef.current;
+      const activeFr = curFrames[currentFrameIndex];
+      const activeLyr = activeFr?.layers[currentLayerIndex];
+
+      let srcGrid: (string | null)[][] = activeLyr?.pixels || [];
+      if (activeLyr?.tiledStoreId) {
+        const store = getTiledStore(activeLyr.tiledStoreId);
+        if (store) {
+          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
+          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
+        }
+      }
+      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
+      const stamp = Date.now();
+
+      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
+        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+          const store = new TiledLayerStore(canvasWidth, canvasHeight);
+          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
+          const tiledStoreId = registerTiledStore(store);
+          return {
+            id: `layer-inbw-${stamp}-${idxSuffix}`,
+            name,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            layerType: 'raster',
+            pixels: [],
+            tiledStoreId,
+            tiledRevision: 1,
+            groupId: activeLyr?.groupId || null,
+          };
+        }
+        return {
+          id: `layer-inbw-${stamp}-${idxSuffix}`,
+          name,
+          visible: true,
+          locked: false,
+          opacity: 1,
+          fillOpacity: 1,
+          blendMode: 'normal',
+          layerType: 'raster',
+          pixels: grid,
+          groupId: activeLyr?.groupId || null,
+        };
+      };
+
+      const createdFrames: Frame[] = framesData.map((fr, idx) => {
+        const grid =
+          fr.grid ||
+          (hasPixels
+            ? transferPoseToSpriteGrid(srcGrid, inbetweenPoseA, fr.pose, {
+                cleanOutlines: true,
+                depthAware: true,
+              })
+            : createEmptyGrid(canvasWidth, canvasHeight));
+        const newLayer = buildLayerFromGrid(grid, fr.name || `Inbetween #${idx + 1}`, idx);
+        const durMs = Math.max(25, Math.round(fr.durationMs || 1000 / Math.max(1, animationFps)));
+        const durTicks = Math.max(1, Math.round((durMs / 1000) * 60));
+        return {
+          id: `frame-inbw-${stamp}-${idx}`,
+          name: fr.name || `Inbw #${idx + 1}`,
+          durationMs: durMs,
+          durationTicks: durTicks,
+          phase: 'active',
+          layers: [newLayer],
+          hitboxes: [],
+        };
+      });
+
+      const nextFrames = [...curFrames];
+      const insertIndex = Math.min(nextFrames.length, currentFrameIndex + 1);
+      nextFrames.splice(insertIndex, 0, ...createdFrames);
+
+      framesRef.current = nextFrames;
+      setFrames(nextFrames);
+      setCurrentFrameIndex(insertIndex);
+      setCurrentLayerIndex(0);
+      pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: insertIndex, currentLayerIndex: 0 });
+      setImportNotification(
+        `${createdFrames.length} frames Inbetween editables insertados en la línea de tiempo.`
+      );
+      setTimeout(() => setImportNotification(null), 3000);
+    },
+    [
+      animationFps,
+      canvasWidth,
+      canvasHeight,
+      currentFrameIndex,
+      currentLayerIndex,
+      inbetweenPoseA,
+      pushHistorySnapshot,
+    ]
+  );
+
+  const handleCommitReferenceAnalysisLayers = useCallback(
+    (payload: ReferenceAnalysisLayerCommitPayload) => {
+      if (!payload || !payload.subLayers || payload.subLayers.length === 0) return;
+      const curFrames = framesRef.current;
+      const activeFr = curFrames[currentFrameIndex];
+      if (!activeFr) return;
+
+      const stamp = Date.now();
+      const mergeRasterGrids = (grids: (string | null)[][][]): (string | null)[][] => {
+        const out = createEmptyGrid(canvasWidth, canvasHeight);
+        for (const g of grids) {
+          for (let y = 0; y < canvasHeight; y++) {
+            const row = g[y];
+            if (!row) continue;
+            for (let x = 0; x < canvasWidth; x++) {
+              const col = row[x];
+              if (col) out[y][x] = col;
+            }
+          }
+        }
+        return out;
+      };
+
+      const buildEditableAnalysisLayer = (
+        grid: (string | null)[][],
+        name: string,
+        colorTag: string,
+        idxSuffix: number,
+        groupId: string | null,
+        vectorPaths?: VectorPath[]
+      ): Layer => {
+        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+          const store = new TiledLayerStore(canvasWidth, canvasHeight);
+          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
+          const tiledStoreId = registerTiledStore(store);
+          return {
+            id: `layer-ref-ana-${stamp}-${idxSuffix}`,
+            name,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            layerType: 'raster',
+            colorTag,
+            pixels: [],
+            tiledStoreId,
+            tiledRevision: 1,
+            groupId,
+            vectorPaths: vectorPaths && vectorPaths.length > 0 ? vectorPaths : undefined,
+          };
+        }
+        return {
+          id: `layer-ref-ana-${stamp}-${idxSuffix}`,
+          name,
+          visible: true,
+          locked: false,
+          opacity: 1,
+          fillOpacity: 1,
+          blendMode: 'normal',
+          layerType: 'raster',
+          colorTag,
+          pixels: grid,
+          groupId,
+          vectorPaths: vectorPaths && vectorPaths.length > 0 ? vectorPaths : undefined,
+        };
+      };
+
+      if (payload.mode === 'same_layer') {
+        const targetIdx = Math.max(0, Math.min(activeFr.layers.length - 1, currentLayerIndex));
+        const activeLyr = activeFr.layers[targetIdx];
+        if (!activeLyr) return;
+
+        let baseGrid: (string | null)[][] = activeLyr.pixels || createEmptyGrid(canvasWidth, canvasHeight);
+        if (activeLyr.tiledStoreId) {
+          const store = getTiledStore(activeLyr.tiledStoreId);
+          if (store) {
+            const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
+            baseGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
+          }
+        }
+
+        const mergedGrid = mergeRasterGrids([baseGrid, ...payload.subLayers.map((s) => s.grid)]);
+        const combinedVectors: VectorPath[] = [];
+        if (activeLyr.vectorPaths) combinedVectors.push(...activeLyr.vectorPaths);
+        for (const s of payload.subLayers) {
+          if (s.vectorPaths && s.vectorPaths.length > 0) combinedVectors.push(...s.vectorPaths);
+        }
+
+        const updatedFrames = curFrames.map((f, fIdx) => {
+          if (fIdx !== currentFrameIndex) return f;
+          return {
+            ...f,
+            layers: f.layers.map((l, lIdx) => {
+              if (lIdx !== targetIdx) return l;
+              if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+                const store = new TiledLayerStore(canvasWidth, canvasHeight);
+                store.loadFromPixelGrid(mergedGrid, canvasWidth, canvasHeight);
+                const tiledStoreId = registerTiledStore(store);
+                return {
+                  ...l,
+                  locked: false,
+                  pixels: [],
+                  tiledStoreId,
+                  tiledRevision: (l.tiledRevision || 0) + 1,
+                  vectorPaths: combinedVectors.length > 0 ? combinedVectors : l.vectorPaths,
+                };
+              }
+              return {
+                ...l,
+                locked: false,
+                pixels: mergedGrid,
+                vectorPaths: combinedVectors.length > 0 ? combinedVectors : l.vectorPaths,
+              };
+            }),
+          };
+        });
+        framesRef.current = updatedFrames;
+        setFrames(updatedFrames);
+        pushHistorySnapshot({ frames: updatedFrames });
+        setImportNotification(
+          `Análisis aplicado directamente en "${activeLyr.name}" (100% editable).`
+        );
+        setTimeout(() => setImportNotification(null), 2800);
+        return;
+      }
+
+      if (payload.mode === 'new_layer') {
+        const mergedGrid = mergeRasterGrids(payload.subLayers.map((s) => s.grid));
+        const combinedVectors: VectorPath[] = [];
+        for (const s of payload.subLayers) {
+          if (s.vectorPaths && s.vectorPaths.length > 0) combinedVectors.push(...s.vectorPaths);
+        }
+        const activeGroupId = activeFr.layers[currentLayerIndex]?.groupId || null;
+        const newLayer = buildEditableAnalysisLayer(
+          mergedGrid,
+          payload.groupName || 'Análisis Referencia',
+          '#38bdf8',
+          0,
+          activeGroupId,
+          combinedVectors
+        );
+        const insertAt = Math.min(activeFr.layers.length, currentLayerIndex + 1);
+        const updatedFrames = curFrames.map((f, fIdx) => {
+          if (fIdx !== currentFrameIndex) return f;
+          const nextLayers = [...f.layers];
+          nextLayers.splice(insertAt, 0, newLayer);
+          return { ...f, layers: nextLayers };
+        });
+        framesRef.current = updatedFrames;
+        setFrames(updatedFrames);
+        setCurrentLayerIndex(insertAt);
+        pushHistorySnapshot({ frames: updatedFrames, currentLayerIndex: insertAt });
+        setImportNotification(
+          `Capa editable "${newLayer.name}" creada con el análisis completo.`
+        );
+        setTimeout(() => setImportNotification(null), 2800);
+        return;
+      }
+
+      // Option C: 'full_group' -> Create LayerGroup + 5 separate editable layers
+      const newGroup: LayerGroup = {
+        id: `group-ref-analysis-${stamp}`,
+        name: payload.groupName || 'Análisis Referencia',
+        color: '#38bdf8',
+        category: 'Normal',
+        parentGroupId: null,
+        frameIndices: [],
+        collapsed: false,
+        visible: true,
+        locked: false,
+        playbackMode: 'loop',
+        fps: animationFps,
+      };
+      const nextGroups = [...layerGroupsRef.current, newGroup];
+      const createdLayers = payload.subLayers.map((sub, idx) =>
+        buildEditableAnalysisLayer(
+          sub.grid,
+          sub.name,
+          sub.colorTag,
+          idx,
+          newGroup.id,
+          sub.vectorPaths
+        )
+      );
+      const insertAt = Math.min(activeFr.layers.length, currentLayerIndex + 1);
+      const updatedFrames = curFrames.map((f, fIdx) => {
+        if (fIdx !== currentFrameIndex) return f;
+        const nextLayers = [...f.layers];
+        nextLayers.splice(insertAt, 0, ...createdLayers);
+        return { ...f, layers: nextLayers };
+      });
+      layerGroupsRef.current = nextGroups;
+      framesRef.current = updatedFrames;
+      setLayerGroups(nextGroups);
+      setFrames(updatedFrames);
+      setCurrentLayerIndex(insertAt);
+      pushHistorySnapshot({
+        frames: updatedFrames,
+        layerGroups: nextGroups,
+        currentLayerIndex: insertAt,
+      });
+      setImportNotification(
+        `Grupo "${newGroup.name}" generado con ${createdLayers.length} capas editables.`
+      );
+      setTimeout(() => setImportNotification(null), 3000);
+    },
+    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
+  );
+
+  const handleCommitStudioGeneratedLayers = useCallback(
+    (payload: StudioGeneratedLayerCommitPayload) => {
+      if (!payload || !payload.subLayers || payload.subLayers.length === 0) return;
+      const curFrames = framesRef.current;
+      const activeFr = curFrames[currentFrameIndex];
+      if (!activeFr) return;
+
+      const stamp = Date.now();
+      const normalizeGridToCanvas = (src: (string | null)[][]): (string | null)[][] => {
+        const sh = src.length;
+        const sw = src[0]?.length || 0;
+        if (sh === canvasHeight && sw === canvasWidth) return src;
+        const out = createEmptyGrid(canvasWidth, canvasHeight);
+        const rows = Math.min(sh, canvasHeight);
+        const cols = Math.min(sw, canvasWidth);
+        for (let y = 0; y < rows; y++) {
+          const sRow = src[y];
+          if (!sRow) continue;
+          for (let x = 0; x < cols; x++) {
+            if (sRow[x]) out[y][x] = sRow[x];
+          }
+        }
+        return out;
+      };
+
+      let groupId: string | null = activeFr.layers[currentLayerIndex]?.groupId || null;
+      let nextGroups = layerGroupsRef.current;
+
+      if (payload.wrapInGroup) {
+        const newGroup: LayerGroup = {
+          id: `group-studio-${stamp}`,
+          name: payload.groupName || 'Generado Estudio',
+          color: payload.groupColor || '#10b981',
+          category: 'Normal',
+          parentGroupId: null,
+          frameIndices: [],
+          collapsed: false,
+          visible: true,
+          locked: false,
+          playbackMode: 'loop',
+          fps: animationFps,
+        };
+        groupId = newGroup.id;
+        nextGroups = [...layerGroupsRef.current, newGroup];
+      }
+
+      const createdLayers: Layer[] = payload.subLayers.map((sub, idx) => {
+        const normalized = normalizeGridToCanvas(sub.grid);
+        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
+          const store = new TiledLayerStore(canvasWidth, canvasHeight);
+          store.loadFromPixelGrid(normalized, canvasWidth, canvasHeight);
+          const tiledStoreId = registerTiledStore(store);
+          return {
+            id: `layer-studio-${stamp}-${idx}`,
+            name: sub.name,
+            visible: true,
+            locked: false,
+            opacity: sub.opacity ?? 1,
+            fillOpacity: 1,
+            blendMode: sub.blendMode || 'normal',
+            layerType: 'raster',
+            colorTag: sub.colorTag || payload.groupColor || '#10b981',
+            pixels: [],
+            tiledStoreId,
+            tiledRevision: 1,
+            groupId,
+            parallaxSpeed: sub.parallaxSpeed,
+            stageRole: sub.stageRole,
+          };
+        }
+        return {
+          id: `layer-studio-${stamp}-${idx}`,
+          name: sub.name,
+          visible: true,
+          locked: false,
+          opacity: sub.opacity ?? 1,
+          fillOpacity: 1,
+          blendMode: sub.blendMode || 'normal',
+          layerType: 'raster',
+          colorTag: sub.colorTag || payload.groupColor || '#10b981',
+          pixels: normalized,
+          groupId,
+          parallaxSpeed: sub.parallaxSpeed,
+          stageRole: sub.stageRole,
+        };
+      });
+
+      const insertAt = Math.min(activeFr.layers.length, currentLayerIndex + 1);
+      const updatedFrames = curFrames.map((f, fIdx) => {
+        if (fIdx !== currentFrameIndex) return f;
+        const nextLayers = [...f.layers];
+        nextLayers.splice(insertAt, 0, ...createdLayers);
+        return { ...f, layers: nextLayers };
+      });
+
+      layerGroupsRef.current = nextGroups;
+      framesRef.current = updatedFrames;
+      setLayerGroups(nextGroups);
+      setFrames(updatedFrames);
+      setCurrentLayerIndex(insertAt);
+      pushHistorySnapshot({
+        frames: updatedFrames,
+        layerGroups: nextGroups,
+        currentLayerIndex: insertAt,
+      });
+      setImportNotification(
+        `${createdLayers.length} capa${createdLayers.length > 1 ? 's' : ''} editable${createdLayers.length > 1 ? 's' : ''} añadida${createdLayers.length > 1 ? 's' : ''}: "${payload.groupName}".`
+      );
+      setTimeout(() => setImportNotification(null), 2800);
+    },
+    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
+  );
+
   const handleApplyModeGuides = useCallback(
     (mode: ProjectWorkMode) => {
       const generated = generateModeGuides(mode, canvasWidth, canvasHeight);
@@ -8903,99 +8875,6 @@ export default function App() {
       return hasAnyPixel ? captured : null;
     },
     [currentFrameIndex, currentLayerIndex, selection]
-  );
-
-  const handleTriggerModeAi = useCallback(
-    async (kind: 'stage' | 'hud' | 'fx', promptHint: string, categoryLabel: string) => {
-      if (kind === 'fx') {
-        handleOpenFxStudio('generator');
-        return;
-      }
-      setImportNotification(`Generando ${categoryLabel} con IA...`);
-      try {
-        const ctxAnalysis = analyzeProjectContext(
-          framesRef.current,
-          canvasWidth,
-          canvasHeight,
-          activePaletteColors,
-          layerGroups,
-          currentFrameIndex
-        );
-        const endpoint = kind === 'stage' ? '/api/ai/stage-generate' : '/api/ai/hud-generate';
-        const body =
-          kind === 'stage'
-            ? {
-                prompt: promptHint,
-                biome: categoryLabel,
-                width: canvasWidth,
-                height: canvasHeight,
-                styleMode: 'keep',
-                styleProfile: ctxAnalysis.detectedProfileId,
-                style: ctxAnalysis.detectedProfileId,
-                palette: ctxAnalysis.activePalette,
-                contextAnalysis: ctxAnalysis,
-              }
-            : {
-                prompt: promptHint,
-                elementCategory: categoryLabel,
-                width: canvasWidth,
-                height: canvasHeight,
-                styleMode: 'keep',
-                styleProfile: ctxAnalysis.detectedProfileId,
-                style: ctxAnalysis.detectedProfileId,
-                palette: ctxAnalysis.activePalette,
-                contextAnalysis: ctxAnalysis,
-              };
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data?.error || 'Error del servidor IA');
-        }
-        const rawPixels: { x: number; y: number; color: string }[] = Array.isArray(data.pixels)
-          ? data.pixels
-          : [];
-        if (rawPixels.length === 0) {
-          throw new Error('La IA no devolvió píxeles válidos.');
-        }
-        const grid = validateAndCleanAiPixelGrid(
-          pixelsToGrid(rawPixels, canvasWidth, canvasHeight),
-          kind,
-          { targetPalette: ctxAnalysis.activePalette, coherenceLevel: 'high' }
-        ).grid;
-        const newLayer: Layer = {
-          id: `layer-ai-mode-${Date.now()}`,
-          name: `${kind === 'stage' ? '[Stage IA]' : '[HUD IA]'} ${categoryLabel}`,
-          visible: true,
-          locked: false,
-          opacity: 1,
-          fillOpacity: 1,
-          blendMode: 'normal',
-          pixels: grid,
-          groupId: null,
-          colorTag: kind === 'stage' ? '#10b981' : '#38bdf8',
-          parallaxSpeed: kind === 'stage' ? 0.5 : undefined,
-        };
-        const updated = framesRef.current.map((f, fIdx) =>
-          fIdx === currentFrameIndex ? { ...f, layers: [...f.layers, newLayer] } : f
-        );
-        framesRef.current = updated;
-        setFrames(updated);
-        setCurrentLayerIndex(updated[currentFrameIndex].layers.length - 1);
-        pushHistorySnapshot({ frames: updated });
-        setImportNotification(`${categoryLabel} insertado en nueva capa.`);
-        setTimeout(() => setImportNotification(null), 2800);
-      } catch (err: any) {
-        setImportNotification(
-          `No se pudo generar con IA (${err?.message || 'clave de servidor no configurada'}). Usa las plantillas instantáneas del panel.`
-        );
-        setTimeout(() => setImportNotification(null), 4200);
-      }
-    },
-    [canvasWidth, canvasHeight, currentFrameIndex, handleOpenFxStudio, pushHistorySnapshot]
   );
 
   const handleInjectFxStudioResult = useCallback(
@@ -11367,6 +11246,9 @@ export default function App() {
           case 'cmd.workspace_modal':
             openLayoutModal('layout');
             break;
+          case 'cmd.open_dummie_panel':
+            handleFocusPanel('dummie');
+            break;
           case 'cmd.toggle_ui_edit_mode':
           case 'cmd.toggle_total_freedom':
             setWorkspaceLayout((prev) => {
@@ -11563,13 +11445,6 @@ export default function App() {
             break;
           case 'prefs.selection_display':
             openLayoutModal('selections');
-            break;
-          case 'ai.open_panel':
-            handleFocusPanel('ai');
-            break;
-          case 'ai.dummie_apply':
-            handleFocusPanel('references');
-            setApplyPoseModalOpen(true);
             break;
           case 'fg.toggle_hitboxes':
             setShowHitboxes((v) => !v);
@@ -11959,15 +11834,15 @@ export default function App() {
       id: 'fx.studio_generator',
       title: 'Generar Efecto (Estudio FX Avanzado)',
       subtitle: '17 tipos · 12 estilos · 9 sliders · preview en tiempo real y multi-capa',
-      category: 'IA',
-      keywords: 'fx efecto fuego rayo energia explosion particulas slash aura ia',
+      category: 'Herramientas',
+      keywords: 'fx efecto fuego rayo energia explosion particulas slash aura',
       onExecute: () => handleOpenFxStudio('generator'),
     },
     {
       id: 'fx.lab_modular',
       title: 'FX Lab (Editor Visual Modular de Efectos)',
       subtitle: 'Combina Partículas, Brillos, Rayos, Humo, Chispas y Ondas por capas',
-      category: 'IA',
+      category: 'Herramientas',
       keywords: 'fx lab modular particulas brillos rayos humo chispas ondas',
       onExecute: () => handleOpenFxStudio('lab'),
     },
@@ -12198,18 +12073,6 @@ export default function App() {
       category: 'Interfaz',
       keywords: 'barra opciones contextual herramientas flotar acoplar',
       onExecute: () => setOptionsBarState((prev) => ({ ...prev, visible: !prev.visible })),
-    },
-    {
-      id: 'ui.options_bar_ai',
-      title: 'Barra Contextual: Modo Rápido de IA',
-      subtitle: 'Prompt, estilo, intensidad y variaciones directamente arriba del lienzo',
-      category: 'IA',
-      keywords: 'ia rapida barra opciones prompt generar variaciones',
-      onExecute: () => {
-        setOptionsBarState((prev) => ({ ...prev, visible: true, collapsed: false }));
-        setAiBarActive(true);
-        setSymmetryBarActive(false);
-      },
     },
     // 3. All Gallery Filters & Adjustments
     ...FILTER_GALLERY_PRESETS.map((f): UniversalSearchItem => ({
@@ -12628,6 +12491,10 @@ export default function App() {
     setHelpInitialFocusId(item.id);
     setToolGuideModalOpen(true);
   }, []);
+  const handleOpenVisualHelpTopic = useCallback((helpId: string) => {
+    setHelpInitialFocusId(helpId);
+    setToolGuideModalOpen(true);
+  }, []);
   const handleClearSpotlight = useCallback(() => setSpotlightTarget(null), []);
 
   const renderToolbarInstance = (orientation: 'vertical' | 'horizontal', embedded: boolean) => (
@@ -12700,6 +12567,7 @@ export default function App() {
       }
       uiEditMode={Boolean(workspaceLayout.uiEditMode)}
       onToggleUiEditMode={() => executeCommandById('cmd.toggle_ui_edit_mode', false)}
+      onOpenVisualHelp={handleOpenVisualHelpTopic}
     />
   );
 
@@ -13247,10 +13115,7 @@ export default function App() {
         symmetryConfig={symmetryConfig}
         onChangeSymmetryConfig={handleChangeSymmetryConfig}
         symmetryBarActive={symmetryBarActive}
-        onToggleSymmetryBar={() => {
-          setSymmetryBarActive((v) => !v);
-          setAiBarActive(false);
-        }}
+        onToggleSymmetryBar={() => setSymmetryBarActive((v) => !v)}
         zoomToolMode={zoomToolMode}
         onChangeZoomToolMode={setZoomToolMode}
         onTriggerZoomAction={triggerZoomAction}
@@ -13266,40 +13131,6 @@ export default function App() {
         onConfirmFilterSession={handleConfirmFilterSession}
         onCancelFilterSession={handleCancelFilterSession}
         onResetFilterSession={handleResetFilterSession}
-        aiBarActive={aiBarActive}
-        onToggleAiBar={() => {
-          setAiBarActive((v) => !v);
-          setSymmetryBarActive(false);
-        }}
-        quickAiOptions={quickAiOptions}
-        onChangeQuickAiOptions={setQuickAiOptions}
-        isGeneratingQuickAi={isGeneratingQuickAi}
-        onGenerateQuickAi={() => {
-          setIsGeneratingQuickAi(true);
-          setTimeout(() => {
-            const count = Math.max(1, Math.min(4, quickAiOptions.variations || 1));
-            for (let i = 0; i < count; i++) {
-              const grid = generateQuickAiSpriteGrid(
-                canvasWidth,
-                canvasHeight,
-                quickAiOptions,
-                primaryColor,
-                secondaryColor,
-                activePaletteColors,
-                i
-              );
-              const baseLabel = (quickAiOptions.prompt || 'IA Rápida').trim().slice(0, 18);
-              handleInsertGeneratedGrid(
-                grid,
-                'new_layer',
-                count > 1 ? `${baseLabel} #${i + 1}` : baseLabel,
-                'IA Rápida',
-                '#a855f7'
-              );
-            }
-            setIsGeneratingQuickAi(false);
-          }, 60);
-        }}
         canvasEditRect={canvasEditRect}
         canvasEditConfig={canvasEditConfig}
         hasOffCanvasContent={hasOffCanvasContent}
@@ -13480,12 +13311,6 @@ export default function App() {
         currentFrame={currentFrame}
         canvasWidth={canvasWidth}
         canvasHeight={canvasHeight}
-        onInjectAiVfx={handleInjectAiVfx}
-        onApplyFrameRemix={handleApplyFrameRemix}
-        onApplyPaletteSwap={(colors) => {
-          if (colors[0]) setPrimaryColor(colors[0]);
-          if (colors[1]) setSecondaryColor(colors[1]);
-        }}
         actionTags={actionTags}
         onCreateActionTag={handleCreateActionTag}
         onDeleteActionTag={handleDeleteActionTag}
@@ -13509,9 +13334,6 @@ export default function App() {
         onSetCameraKeyframe={handleSetCameraKeyframe}
         onRemoveCameraKeyframe={handleRemoveCameraKeyframe}
         onUiContextFocus={(ctx) => setLastActiveUiContext(ctx)}
-        onGenerateInBetween={handleGenerateInBetween}
-        onInsertInBetweenSequence={handleInsertInBetweenSequence}
-        onInsertAnimationFrames={handleInsertAnimationFrames}
         activePaletteColors={activePaletteColors}
         onUpdateActivePalette={(colors) => {
           setActivePaletteColors(colors);
@@ -13547,19 +13369,15 @@ export default function App() {
         onBakeAdjustmentLayer={handleBakeAdjustmentLayer}
         onApplyQuickFilter={handleApplyQuickFilter}
         onLiveCanvasPreview={setLiveCanvasPreview}
-        onGenerateDummieFromReference={handleGenerateDummieFromReference}
         libraryItems={allLibraryItems}
         assetFolders={assetFolders}
         onCreateAssetFolder={handleCreateAssetFolder}
         onInsertLibraryItem={handleInsertLibraryItem}
         onSaveCurrentLayerToLibrary={handleSaveCurrentLayerToLibrary}
         onSaveSelectionToLibrary={handleSaveSelectionToLibrary}
-        onAddAiLibraryItem={handleAddAiLibraryItem}
         onAddUploadedLibraryItem={handleAddUploadedLibraryItem}
         onUpdateLibraryItem={handleUpdateLibraryItem}
         onDeleteLibraryItem={handleDeleteLibraryItem}
-        onSaveGridToLibrary={handleSaveGridToLibrary}
-        onInsertGeneratedGrid={handleInsertGeneratedGrid}
         references={references}
         referenceGroups={referenceGroups}
         activeReferenceId={activeReferenceId}
@@ -13648,6 +13466,10 @@ export default function App() {
         onChangeTabGroups={(tabGroups) =>
           setWorkspaceLayout((prev) => ({ ...prev, tabGroups, templateId: 'custom' }))
         }
+        miniZones={workspaceLayout.miniZones}
+        onChangeMiniZones={(miniZones) =>
+          setWorkspaceLayout((prev) => ({ ...prev, miniZones, templateId: 'custom' }))
+        }
         floatingPanels={workspaceLayout.floatingPanels as Record<string, FloatingPanelState>}
         onChangeFloatingPanels={(floatingPanels) =>
           setWorkspaceLayout((prev) => ({ ...prev, floatingPanels, templateId: 'custom' }))
@@ -13691,22 +13513,6 @@ export default function App() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onJumpToHistory={handleJumpToHistory}
-        dummiePose={dummiePose}
-        onChangeDummiePose={setDummiePose}
-        savedDummiePoses={savedDummiePoses}
-        onSaveDummiePose={(p) => {
-          const nextPoses = [{ ...p, id: `pose-saved-${Date.now()}` }, ...savedDummiePosesRef.current];
-          savedDummiePosesRef.current = nextPoses;
-          setSavedDummiePoses(nextPoses);
-          pushHistorySnapshot({ savedDummiePoses: nextPoses });
-        }}
-        onDeleteSavedDummiePose={(id) => {
-          const nextPoses = savedDummiePosesRef.current.filter((p) => p.id !== id);
-          savedDummiePosesRef.current = nextPoses;
-          setSavedDummiePoses(nextPoses);
-          pushHistorySnapshot({ savedDummiePoses: nextPoses });
-        }}
-        onOpenApplyPoseModal={() => setApplyPoseModalOpen(true)}
         uiEditMode={Boolean(workspaceLayout.uiEditMode)}
         onToggleUiEditMode={() => executeCommandById('cmd.toggle_ui_edit_mode', false)}
         totalFreedomMode={Boolean(workspaceLayout.totalFreedomMode)}
@@ -13835,8 +13641,6 @@ export default function App() {
         onSaveProjectPcs={() => void handleSmartSave()}
         studioLogs={studioLogs}
         onRunConsoleCommand={handleRunConsoleCommand}
-        autoApplyAllFrames={autoApplyAiAllFrames}
-        onToggleAutoApplyAllFrames={() => setAutoApplyAiAllFrames((v) => !v)}
         symmetryConfig={symmetryConfig}
         onChangeSymmetryConfig={handleChangeSymmetryConfig}
         workMode={workMode}
@@ -13849,7 +13653,6 @@ export default function App() {
         onCreateSuggestedModeLayers={handleCreateSuggestedModeLayers}
         onApplyModeGuides={handleApplyModeGuides}
         onInsertModeTemplate={handleInsertModeTemplate}
-        onTriggerModeAi={handleTriggerModeAi}
         onOpenFxStudio={handleOpenFxStudio}
         lastGeneratedFxRecipe={lastGeneratedFxRecipe}
         onOpenModeExportModal={() => {
@@ -13875,6 +13678,23 @@ export default function App() {
           setImportNotification(msg);
           setTimeout(() => setImportNotification(null), 2600);
         }}
+        onOpenVisualHelp={handleOpenVisualHelpTopic}
+        dummiePose={dummiePose}
+        onChangeDummiePose={handleChangeDummiePose}
+        onTransferDummiePoseToCharacter={handleTransferDummiePoseToCharacter}
+        sharedRefSession={refAnalysisSession}
+        onChangeSharedRefSession={setRefAnalysisSession}
+        sharedActiveRefIndex={activeRefAnalysisIndex}
+        onChangeSharedActiveRefIndex={setActiveRefAnalysisIndex}
+        sharedPoseA={inbetweenPoseA}
+        sharedPoseB={inbetweenPoseB}
+        onChangeSharedPoseA={setInbetweenPoseA}
+        onChangeSharedPoseB={setInbetweenPoseB}
+        onCommitMotionTransferFrames={handleCommitMotionTransferFrames}
+        onCommitInbetweenFrames={handleCommitInbetweenFrames}
+        onCommitAnalysisLayers={handleCommitReferenceAnalysisLayers}
+        onCommitStudioGeneratedLayers={handleCommitStudioGeneratedLayers}
+        onFocusPanel={handleFocusPanel}
         centerCanvas={
           <CanvasViewport
             width={canvasWidth}
@@ -13992,8 +13812,6 @@ export default function App() {
             activePaletteColors={activePaletteColors}
             colorHistory={colorHistory}
             onSampledColorUpdate={setLastSampledColor}
-            dummiePose={dummiePose}
-            onChangeDummiePose={setDummiePose}
             cameraShake={cameraShake}
             cameraKeyframes={cameraKeyframes}
             cameraShakeTestNonce={cameraShakeTestNonce}
@@ -14046,6 +13864,7 @@ export default function App() {
             tilesets={tilesets}
             onChangeTileToolConfig={setTileToolConfig}
             onCommitTileLayerEdit={handleCommitTileLayerEdit}
+            dummiePose={dummiePose}
           />
         }
       />
@@ -14627,9 +14446,6 @@ export default function App() {
           onDeleteGuide={handleDeleteGuide}
           onApplyPreset={handleApplyGuidePreset}
           onClearAllGuides={handleClearAllGuides}
-          onSyncDummiePerspective={(enabled) =>
-            setDummiePose((prev) => ({ ...prev, respectPerspective: enabled }))
-          }
         />
       </StudioTopLayerPortal>
 
@@ -14699,96 +14515,6 @@ export default function App() {
       >
         <AltShortcutsOverlay visible={altKeyHeld && !shortcutsModalOpen && !commandPaletteOpen} bindings={shortcutBindings} />
       </StudioTopLayerPortal>
-
-      {/* AI Safe Destination Modal */}
-      <StudioTopLayerPortal isOpen={Boolean(pendingAiInsert)} tier="modal" autoFocus ariaRole="dialog">
-        <AiInsertDestinationModal
-          isOpen={Boolean(pendingAiInsert)}
-          title={pendingAiInsert?.title || 'Insertar Contenido IA'}
-          defaultLayerName={pendingAiInsert?.defaultLayerName || 'Capa IA'}
-          totalFrames={frames.length}
-          currentFrameIndex={currentFrameIndex}
-          selectedFrameIndices={selectedFrameIndices}
-          activeGroupName={
-            layerGroups.find((g) => g.id === (activeGroupId || currentLayer?.groupId))?.name || null
-          }
-          onCancel={() => setPendingAiInsert(null)}
-          onConfirm={(cfg) => {
-            if (!pendingAiInsert) return;
-            if (cfg.autoApplyAllFrames) setAutoApplyAiAllFrames(true);
-            applyAiInsertConfig(
-              {
-                ...cfg,
-                wrapInGroup: Boolean(pendingAiInsert.groupName),
-                groupName: pendingAiInsert.groupName,
-                groupColor: pendingAiInsert.groupColor,
-                insertAtBottom: pendingAiInsert.insertAtBottom,
-              },
-              pendingAiInsert.sequenceGrids,
-              pendingAiInsert.hitboxes
-            );
-            setPendingAiInsert(null);
-          }}
-        />
-      </StudioTopLayerPortal>
-
-      {/* Intelligent 2D Pose Dummie Apply Modal */}
-      <StudioTopLayerPortal isOpen={applyPoseModalOpen} tier="modal" autoFocus ariaRole="dialog">
-        <ApplyPoseModal
-          isOpen={applyPoseModalOpen}
-          onClose={() => setApplyPoseModalOpen(false)}
-          pose={dummiePose}
-          currentFrame={currentFrame}
-          currentFrameIndex={currentFrameIndex}
-          frames={frames}
-          currentLayerIndex={currentLayerIndex}
-          canvasWidth={canvasWidth}
-          canvasHeight={canvasHeight}
-          activePaletteColors={activePaletteColors}
-          onApplyPoseResult={handleApplyDummiePoseResult}
-        />
-      </StudioTopLayerPortal>
-
-      {/* Floating 2D Pose Dummie Window when overlayMode === 'floating' */}
-      {dummiePose.overlayMode === 'floating' && (
-        <div
-          className="fixed bottom-16 right-6 z-50 w-72 max-h-[68vh] overflow-y-auto rounded-xl border shadow-2xl p-2 backdrop-blur-md"
-          style={{
-            backgroundColor: 'var(--studio-bg-panel)',
-            borderColor: 'var(--studio-accent)',
-            color: 'var(--studio-text)',
-          }}
-        >
-          <div className="flex items-center justify-between px-1 pb-1 mb-1 border-b" style={{ borderColor: 'var(--studio-border)' }}>
-            <span className="text-[11px] font-bold">Dummie 2D Flotante</span>
-            <button
-              type="button"
-              onClick={() => setDummiePose((p) => ({ ...p, overlayMode: 'panel' }))}
-              className="text-[10px] px-1.5 py-0.5 rounded border hover:opacity-80"
-              style={{ borderColor: 'var(--studio-border-strong)' }}
-            >
-              Volver a Panel
-            </button>
-          </div>
-          <DummiePosePanel
-            pose={dummiePose}
-            onChangePose={setDummiePose}
-            savedPoses={savedDummiePoses}
-            onSavePose={(p) =>
-              setSavedDummiePoses((prev) => [{ ...p, id: `pose-saved-${Date.now()}` }, ...prev])
-            }
-            onDeleteSavedPose={(id) =>
-              setSavedDummiePoses((prev) => prev.filter((p) => p.id !== id))
-            }
-            onOpenApplyModal={() => setApplyPoseModalOpen(true)}
-            references={references}
-            guidesConfig={guidesConfig}
-            canvasWidth={canvasWidth}
-            canvasHeight={canvasHeight}
-            onChangeGuidesConfig={handleChangeGuidesConfig}
-          />
-        </div>
-      )}
 
       {/* Complete Tools Guide, Tutorials & Locator Modal */}
       <StudioTopLayerPortal isOpen={toolGuideModalOpen} tier="modal" autoFocus ariaRole="dialog">

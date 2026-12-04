@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { 
   Palette, 
   Layers, 
-  Sparkles, 
+  FlaskConical, 
   ShieldAlert, 
   EyeOff, 
   Plus, 
@@ -51,6 +51,13 @@ import {
   Move,
   RotateCcw,
   FlipHorizontal,
+  HelpCircle,
+  Accessibility,
+  Trash2,
+  FolderPlus,
+  Scan,
+  LayoutTemplate,
+  Mountain,
 } from 'lucide-react';
 import { 
   ActionTag, 
@@ -62,8 +69,9 @@ import {
   CameraShakeConfig,
   CombatFxConfig,
   DitherConfig,
-  DummyOpponent,
   DummiePose,
+  DummiePoseTransferOptions,
+  DummyOpponent,
   EditableFxRecipe,
   EyedropperConfig,
   FightingGameProfileId,
@@ -81,6 +89,8 @@ import {
   LayerKeyframe,
   LayerMaskType,
   LayerType,
+  MotionTransferOptions,
+  ReferenceAnalysisLayerCommitPayload,
   OnionSkinConfig,
   PalettePreset,
   PerformanceMode,
@@ -94,6 +104,7 @@ import {
   StageBuilderRole,
   StageParallaxConfig,
   StageType,
+  StudioGeneratedLayerCommitPayload,
   SymmetryConfig,
   TilesetCollection,
   TilesetWorkspaceConfig,
@@ -105,16 +116,19 @@ import {
   VectorToolConfig
 } from '../types';
 import {
+  DEFAULT_MINI_ZONES,
   DEFAULT_RIGHT_PANELS,
   DockOrientation,
   DockTabGroupConfig,
   FloatingPanelState,
+  MiniZoneConfig,
   PANEL_REGISTRY,
   PanelCollapseDisplayMode,
   PanelDockZone,
   RightPanelConfig,
   RightPanelId,
   SidebarAutoCollapseMode,
+  resolveMiniZonesWithInheritance,
 } from '../constants/workspaceThemes';
 import { PhotoshopColorWheel } from './PhotoshopColorWheel';
 import { BrushSettingsPanel, DEFAULT_BRUSH_SETTINGS } from './BrushSettingsPanel';
@@ -129,14 +143,12 @@ import { PhotoshopLayersPanel } from './PhotoshopLayersPanel';
 import { FightingStudioPanel } from './FightingStudioPanel';
 import { PropertiesPanel } from './PropertiesPanel';
 import { HistoryPanel } from './HistoryPanel';
-import { DummiePosePanel } from './DummiePosePanel';
 import { SymmetryPanel } from './SymmetryPanel';
 import { WorkModeHubPanel } from './WorkModeHubPanel';
 import { TilesetEditorPanel } from './TilesetEditorPanel';
 import { DEFAULT_STAGE_PARALLAX_CONFIG, DEFAULT_TILESET_CONFIG } from '../utils/workModesEngine';
 import { DEFAULT_TILE_TOOL_CONFIG } from '../utils/tilesetEngine';
 import {
-  AiConfigPanel,
   AnimationControlPanel,
   BrushManagerPanel,
   KeyframesPanel,
@@ -155,6 +167,14 @@ import { DEFAULT_EYEDROPPER_CONFIG } from '../utils/eyedropperEngine';
 import { StudioSlider } from './StudioSlider';
 import { CustomBrushPreset } from '../utils/customBrushStorage';
 import { AiStudioHub } from './AiStudioHub';
+import { DummieStudioPanel } from './DummieStudioPanel';
+import { ReferenceAnalysisPanel } from './ReferenceAnalysisPanel';
+import { MotionTransferPanel } from './MotionTransferPanel';
+import { InbetweensPanel } from './InbetweensPanel';
+import { ImportedReferenceSession } from '../utils/dummieReferenceEngine';
+import { createPresetDummiePose } from '../utils/dummie25dEngine';
+import { HudStyleStudioPanel } from './HudStyleStudioPanel';
+import { StageBuilderPanel } from './StageBuilderPanel';
 
 interface RightSidebarProps {
   // Palettes & Color
@@ -238,26 +258,10 @@ interface RightSidebarProps {
   onUpdateFrameAdvantage?: (onHit: number, onBlock: number) => void;
   combatTestActive?: boolean;
   onToggleCombatTest?: () => void;
-  // AI assistant & Frame remix
+  // Canvas & Combat
   currentFrame: Frame;
   canvasWidth: number;
   canvasHeight: number;
-  onInjectAiVfx: (
-    pixelsOrFrames: { x: number; y: number; color: string }[] | { x: number; y: number; color: string }[][], 
-    name: string, 
-    hitbox?: any,
-    targetMode?: 'modify' | 'new_layer',
-    wrapInGroup?: boolean,
-    groupName?: string,
-    groupColor?: string
-  ) => void;
-  onApplyFrameRemix: (
-    pixels: { x: number; y: number; color: string }[], 
-    hitboxes?: any[],
-    targetMode?: 'modify' | 'new_layer',
-    wrapInGroup?: boolean
-  ) => void;
-  onApplyPaletteSwap: (newPalette: string[]) => void;
   // Action Tags (kept optional for legacy file load compatibility)
   actionTags?: ActionTag[];
   onCreateActionTag?: (name: string, category: any, color: string) => void;
@@ -275,17 +279,6 @@ interface RightSidebarProps {
   onChangeDummyOpponent: (dummy: DummyOpponent) => void;
   combatFx: CombatFxConfig;
   onChangeCombatFx: (fx: CombatFxConfig) => void;
-  onGenerateInBetween: (frameAIndex: number, frameBIndex: number) => Promise<void>;
-  onInsertInBetweenSequence?: (
-    insertAfterIndex: number,
-    grids: (string | null)[][][],
-    labelPrefix?: string
-  ) => void;
-  onInsertAnimationFrames?: (
-    grids: (string | null)[][][],
-    labelPrefix: string,
-    insertMode: 'append_frames' | 'overlay_layers'
-  ) => void;
   activePaletteColors?: string[];
   onUpdateActivePalette?: (colors: string[]) => void;
   onOpenLospecModal?: () => void;
@@ -322,34 +315,16 @@ interface RightSidebarProps {
   onLiveCanvasPreview?: (
     preview: { layerId?: string; grid: (string | null)[][]; beforeAfterSplit?: number | null } | null
   ) => void;
-  onGenerateDummieFromReference?: (ref: ReferenceItem) => void;
-  // Asset Library & Image-to-PixelArt / Stage & HUD AI
+  // Asset Library
   libraryItems?: AssetLibraryItem[];
   assetFolders?: string[];
   onCreateAssetFolder?: (folderName: string) => void;
   onInsertLibraryItem?: (item: AssetLibraryItem, mode: 'stamp' | 'new_layer', dropX?: number, dropY?: number) => void;
   onSaveCurrentLayerToLibrary?: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
   onSaveSelectionToLibrary?: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
-  onAddAiLibraryItem?: (item: AssetLibraryItem) => void;
   onAddUploadedLibraryItem?: (item: AssetLibraryItem) => void;
   onUpdateLibraryItem?: (id: string, patch: Partial<AssetLibraryItem>) => void;
   onDeleteLibraryItem?: (id: string) => void;
-  onSaveGridToLibrary?: (
-    name: string,
-    grid: (string | null)[][],
-    width: number,
-    height: number,
-    category?: AssetCategory,
-    origin?: 'ai' | 'user'
-  ) => void;
-  onInsertGeneratedGrid?: (
-    grid: (string | null)[][],
-    mode: 'current_layer' | 'new_layer',
-    name: string,
-    groupName?: string,
-    groupColor?: string,
-    insertAtBottom?: boolean
-  ) => void;
   // References System
   references?: ReferenceItem[];
   referenceGroups?: ReferenceGroup[];
@@ -442,13 +417,6 @@ interface RightSidebarProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onJumpToHistory?: (idx: number) => void;
-  // System 5: Dummie 2D Pose props inside ReferencesPanel & Dummie Panel
-  dummiePose?: DummiePose;
-  onChangeDummiePose?: (pose: DummiePose) => void;
-  savedDummiePoses?: DummiePose[];
-  onSaveDummiePose?: (pose: DummiePose) => void;
-  onDeleteSavedDummiePose?: (id: string) => void;
-  onOpenApplyPoseModal?: () => void;
   // Advanced Drag & Drop Edit Mode, Total Freedom, 6-Zone Docking & Modular Panels
   uiEditMode?: boolean;
   onToggleUiEditMode?: () => void;
@@ -508,8 +476,6 @@ interface RightSidebarProps {
   onSaveProjectPcs?: () => void;
   studioLogs?: string[];
   onRunConsoleCommand?: (cmd: string) => void;
-  autoApplyAllFrames?: boolean;
-  onToggleAutoApplyAllFrames?: () => void;
   onFloatMiniPreviewToCanvas?: () => void;
   symmetryConfig?: SymmetryConfig;
   onChangeSymmetryConfig?: (next: SymmetryConfig) => void;
@@ -522,7 +488,7 @@ interface RightSidebarProps {
   onRemoveCameraKeyframe?: (frameIndex: number) => void;
   // Smart Universal Delete context tracking
   onUiContextFocus?: (
-    ctx: 'canvas' | 'layers' | 'timeline' | 'references' | 'library' | 'poses' | 'keyframes' | 'guides'
+    ctx: 'canvas' | 'layers' | 'timeline' | 'references' | 'library' | 'keyframes' | 'guides'
   ) => void;
   // Project Work Modes & FX Studio
   workMode?: ProjectWorkMode;
@@ -535,11 +501,10 @@ interface RightSidebarProps {
   onCreateSuggestedModeLayers?: (mode: ProjectWorkMode) => void;
   onApplyModeGuides?: (mode: ProjectWorkMode) => void;
   onInsertModeTemplate?: (templateId: string) => void;
-  onTriggerModeAi?: (kind: 'stage' | 'hud' | 'fx', promptHint: string, categoryLabel: string) => void;
   onOpenFxStudio?: (tab?: 'generator' | 'lab' | 'library', recipe?: EditableFxRecipe | null) => void;
   lastGeneratedFxRecipe?: EditableFxRecipe | null;
   onOpenModeExportModal?: () => void;
-  // Perspective & Guides sync for Stage Mode and Dummie
+  // Perspective & Guides sync for Stage Mode
   guidesConfig?: GuidesConfig;
   onChangeGuidesConfig?: (next: GuidesConfig) => void;
   onOpenGuidesModal?: (tab?: GuidesModalTab) => void;
@@ -555,31 +520,62 @@ interface RightSidebarProps {
   onAddStageRoleLayer?: (role: StageBuilderRole) => void;
   onFocusTilesetsPanel?: () => void;
   onStudioNotify?: (msg: string) => void;
+  onOpenVisualHelp?: (helpId: string) => void;
+  dummiePose?: DummiePose;
+  onChangeDummiePose?: (next: DummiePose, commitHistory?: boolean) => void;
+  onTransferDummiePoseToCharacter?: (
+    targetPoses: DummiePose[],
+    options: DummiePoseTransferOptions
+  ) => void;
+  sharedRefSession?: ImportedReferenceSession | null;
+  onChangeSharedRefSession?: (next: ImportedReferenceSession | null) => void;
+  sharedActiveRefIndex?: number;
+  onChangeSharedActiveRefIndex?: (idx: number) => void;
+  sharedPoseA?: DummiePose;
+  sharedPoseB?: DummiePose;
+  onChangeSharedPoseA?: (next: DummiePose) => void;
+  onChangeSharedPoseB?: (next: DummiePose) => void;
+  onCommitMotionTransferFrames?: (
+    items: { pose: DummiePose; delayMs: number; name: string }[],
+    options: MotionTransferOptions
+  ) => void;
+  onCommitInbetweenFrames?: (
+    framesData: { pose: DummiePose; durationMs: number; name: string; grid?: (string | null)[][] }[]
+  ) => void;
+  onCommitAnalysisLayers?: (payload: ReferenceAnalysisLayerCommitPayload) => void;
+  onCommitStudioGeneratedLayers?: (payload: StudioGeneratedLayerCommitPayload) => void;
+  onFocusPanel?: (id: RightPanelId) => void;
+  miniZones?: MiniZoneConfig[];
+  onChangeMiniZones?: (next: MiniZoneConfig[]) => void;
 }
 
 const PANEL_ICONS: Record<RightPanelId, React.FC<{ className?: string; style?: React.CSSProperties }>> = {
   stage: Swords,
+  stage_builder: Mountain,
+  hud_studio: LayoutTemplate,
   workmode: Compass,
   brushes: PenTool,
   colorwheel: Palette,
   symmetry: FlipHorizontal,
   layers: Layers,
+  dummie: Accessibility,
+  ref_analysis: Scan,
+  motion_transfer: Wand2,
+  inbetweens: Film,
   references: ImagePlus,
   filters: SlidersHorizontal,
   library: FolderHeart,
-  ai: Sparkles,
+  ai: FlaskConical,
   combat: ShieldAlert,
   properties: Sliders,
   history: History,
   timeline: Film,
   toolbar: Wrench,
   topbar: PanelTop,
-  dummie: User,
   palette: Palette,
   brush_manager: Paintbrush,
   textures: Grid,
   materials: Box,
-  ai_config: SlidersHorizontal,
   preview: Play,
   navigator: Compass,
   console: Terminal,
@@ -606,6 +602,7 @@ interface PanelDragState {
   targetZone: PanelDockZone | 'float-canvas' | null;
   targetIndex: number;
   mergeTargetId: RightPanelId | null;
+  targetMiniZoneId: string | null;
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
@@ -677,8 +674,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   currentFrame,
   canvasWidth,
   canvasHeight,
-  onInjectAiVfx,
-  onApplyFrameRemix,
   actionTags = [],
   currentFrameIndex,
   frames,
@@ -692,9 +687,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onChangeDummyOpponent,
   combatFx,
   onChangeCombatFx,
-  onGenerateInBetween,
-  onInsertInBetweenSequence,
-  onInsertAnimationFrames,
   activePaletteColors,
   onUpdateActivePalette,
   onOpenLospecModal,
@@ -720,19 +712,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onBakeAdjustmentLayer,
   onApplyQuickFilter,
   onLiveCanvasPreview,
-  onGenerateDummieFromReference,
   libraryItems = [],
-  assetFolders = ['General', 'Mis Uploads', 'Generados IA', 'Sonidos'],
+  assetFolders = ['General', 'Mis Uploads', 'Sonidos'],
   onCreateAssetFolder,
   onInsertLibraryItem,
   onSaveCurrentLayerToLibrary,
   onSaveSelectionToLibrary,
-  onAddAiLibraryItem,
   onAddUploadedLibraryItem,
   onUpdateLibraryItem,
   onDeleteLibraryItem,
-  onSaveGridToLibrary,
-  onInsertGeneratedGrid,
   references = [],
   referenceGroups = [],
   activeReferenceId = null,
@@ -798,12 +786,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onUndo,
   onRedo,
   onJumpToHistory,
-  dummiePose,
-  onChangeDummiePose,
-  savedDummiePoses = [],
-  onSaveDummiePose,
-  onDeleteSavedDummiePose,
-  onOpenApplyPoseModal,
   uiEditMode = false,
   onToggleUiEditMode,
   totalFreedomMode = false,
@@ -861,8 +843,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onSaveProjectPcs,
   studioLogs = [],
   onRunConsoleCommand,
-  autoApplyAllFrames = false,
-  onToggleAutoApplyAllFrames,
   onFloatMiniPreviewToCanvas,
   symmetryConfig,
   onChangeSymmetryConfig,
@@ -883,7 +863,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onCreateSuggestedModeLayers,
   onApplyModeGuides,
   onInsertModeTemplate,
-  onTriggerModeAi,
   onOpenFxStudio,
   lastGeneratedFxRecipe = null,
   onOpenModeExportModal,
@@ -901,6 +880,25 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onAddStageRoleLayer,
   onFocusTilesetsPanel,
   onStudioNotify,
+  onOpenVisualHelp,
+  dummiePose,
+  onChangeDummiePose,
+  onTransferDummiePoseToCharacter,
+  sharedRefSession,
+  onChangeSharedRefSession,
+  sharedActiveRefIndex = 0,
+  onChangeSharedActiveRefIndex,
+  sharedPoseA,
+  sharedPoseB,
+  onChangeSharedPoseA,
+  onChangeSharedPoseB,
+  onCommitMotionTransferFrames,
+  onCommitInbetweenFrames,
+  onCommitAnalysisLayers,
+  onCommitStudioGeneratedLayers,
+  onFocusPanel,
+  miniZones,
+  onChangeMiniZones,
 }) => {
   const workModeCompositeGrid = useMemo(
     () =>
@@ -913,6 +911,150 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   // Stacked, reorderable, collapsible panels configuration (fallback if uncontrolled)
   const [localPanelOrder, setLocalPanelOrder] = useState<RightPanelConfig[]>(DEFAULT_RIGHT_PANELS);
   const panelOrder = panels && panels.length > 0 ? panels : localPanelOrder;
+
+  // Mini-Zones state (with automatic inheritance from PANEL_REGISTRY)
+  const [localMiniZones, setLocalMiniZones] = useState<MiniZoneConfig[]>(() =>
+    resolveMiniZonesWithInheritance(DEFAULT_MINI_ZONES)
+  );
+  const resolvedMiniZones = useMemo(
+    () =>
+      resolveMiniZonesWithInheritance(
+        miniZones && miniZones.length > 0 ? miniZones : localMiniZones
+      ),
+    [miniZones, localMiniZones]
+  );
+  const [miniZoneManagerRail, setMiniZoneManagerRail] = useState<'left-mini' | 'right-mini' | null>(null);
+  const [newMiniZoneName, setNewMiniZoneName] = useState<string>('');
+  const [newMiniZoneColor, setNewMiniZoneColor] = useState<string>('#38bdf8');
+  const [newMiniZoneParentId, setNewMiniZoneParentId] = useState<string>('');
+  const [editingMiniZoneId, setEditingMiniZoneId] = useState<string | null>(null);
+  const [editingMiniZoneName, setEditingMiniZoneName] = useState<string>('');
+
+  const updateMiniZones = useCallback(
+    (updater: (prev: MiniZoneConfig[]) => MiniZoneConfig[]) => {
+      const next = resolveMiniZonesWithInheritance(updater(resolvedMiniZones));
+      if (onChangeMiniZones) {
+        onChangeMiniZones(next);
+      } else {
+        setLocalMiniZones(next);
+      }
+    },
+    [resolvedMiniZones, onChangeMiniZones]
+  );
+
+  const handleToggleMiniZoneCollapse = useCallback(
+    (zoneId: string) => {
+      updateMiniZones((prev) =>
+        prev.map((z) => (z.id === zoneId ? { ...z, collapsed: !z.collapsed } : z))
+      );
+    },
+    [updateMiniZones]
+  );
+
+  const handleCreateMiniZone = useCallback(
+    (rail: 'left-mini' | 'right-mini') => {
+      const cleanName = newMiniZoneName.trim() || 'Nueva Zona';
+      const created: MiniZoneConfig = {
+        id: `minizone-${Date.now()}`,
+        name: cleanName,
+        color: newMiniZoneColor || '#38bdf8',
+        collapsed: false,
+        order: resolvedMiniZones.length,
+        panelIds: [],
+        parentZoneId: newMiniZoneParentId || null,
+        dock: rail,
+      };
+      updateMiniZones((prev) => [...prev, created]);
+      setNewMiniZoneName('');
+      setNewMiniZoneParentId('');
+    },
+    [newMiniZoneName, newMiniZoneColor, newMiniZoneParentId, resolvedMiniZones.length, updateMiniZones]
+  );
+
+  const handleRenameMiniZone = useCallback(
+    (zoneId: string, nextName: string) => {
+      const clean = nextName.trim();
+      if (!clean) return;
+      updateMiniZones((prev) =>
+        prev.map((z) => (z.id === zoneId ? { ...z, name: clean } : z))
+      );
+    },
+    [updateMiniZones]
+  );
+
+  const handleColorMiniZone = useCallback(
+    (zoneId: string, color: string) => {
+      updateMiniZones((prev) =>
+        prev.map((z) => (z.id === zoneId ? { ...z, color } : z))
+      );
+    },
+    [updateMiniZones]
+  );
+
+  const handleReorderMiniZone = useCallback(
+    (zoneId: string, dir: -1 | 1) => {
+      updateMiniZones((prev) => {
+        const target = prev.find((z) => z.id === zoneId);
+        if (!target) return prev;
+        const siblings = prev
+          .filter((z) => (z.parentZoneId || null) === (target.parentZoneId || null))
+          .sort((a, b) => a.order - b.order);
+        const idx = siblings.findIndex((z) => z.id === zoneId);
+        const swapIdx = idx + dir;
+        if (idx < 0 || swapIdx < 0 || swapIdx >= siblings.length) return prev;
+        const partner = siblings[swapIdx];
+        return prev.map((z) => {
+          if (z.id === target.id) return { ...z, order: partner.order };
+          if (z.id === partner.id) return { ...z, order: target.order };
+          return z;
+        });
+      });
+    },
+    [updateMiniZones]
+  );
+
+  const handleDeleteMiniZone = useCallback(
+    (zoneId: string) => {
+      updateMiniZones((prev) => {
+        const target = prev.find((z) => z.id === zoneId);
+        if (!target) return prev;
+        const fallback =
+          prev.find((z) => z.id !== zoneId && !z.parentZoneId && z.id === 'zone-sistema') ||
+          prev.find((z) => z.id !== zoneId && !z.parentZoneId);
+        const remaining = prev
+          .filter((z) => z.id !== zoneId)
+          .map((z) => ({
+            ...z,
+            parentZoneId: z.parentZoneId === zoneId ? null : z.parentZoneId,
+          }));
+        if (fallback && target.panelIds.length > 0) {
+          return remaining.map((z) =>
+            z.id === fallback.id
+              ? { ...z, panelIds: [...z.panelIds, ...target.panelIds] }
+              : z
+          );
+        }
+        return remaining;
+      });
+    },
+    [updateMiniZones]
+  );
+
+  const handleMovePanelToMiniZone = useCallback(
+    (panelId: RightPanelId, targetMiniZoneId: string) => {
+      updateMiniZones((prev) =>
+        prev.map((z) => {
+          const without = z.panelIds.filter((pid) => pid !== panelId);
+          if (z.id === targetMiniZoneId) {
+            return { ...z, collapsed: false, panelIds: [...without, panelId] };
+          }
+          return without.length !== z.panelIds.length ? { ...z, panelIds: without } : z;
+        })
+      );
+    },
+    [updateMiniZones]
+  );
+
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [openMiniFlyoutId, setOpenMiniFlyoutId] = useState<RightPanelId | null>(null);
   const [dragState, setDragState] = useState<PanelDragState | null>(null);
@@ -1442,16 +1584,26 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     [defaultMainZone]
   );
 
-  // Close open mini-panel flyout on outside click or Escape
+  // Close open mini-panel flyout or mini-zone manager on outside click or Escape
   useEffect(() => {
-    if (!openMiniFlyoutId) return;
+    if (!openMiniFlyoutId && !miniZoneManagerRail) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (target.closest('[data-mini-flyout]') || target.closest('[data-mini-trigger]')) return;
+      if (
+        target.closest('[data-mini-flyout]') ||
+        target.closest('[data-mini-trigger]') ||
+        target.closest('[data-mini-zone-manager]')
+      ) {
+        return;
+      }
       setOpenMiniFlyoutId(null);
+      setMiniZoneManagerRail(null);
     };
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMiniFlyoutId(null);
+      if (e.key === 'Escape') {
+        setOpenMiniFlyoutId(null);
+        setMiniZoneManagerRail(null);
+      }
     };
     window.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleEsc);
@@ -1459,17 +1611,22 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [openMiniFlyoutId]);
+  }, [openMiniFlyoutId, miniZoneManagerRail]);
 
-  // Pointer-based Photoshop-style Drag & Drop with Live Colored Target Shadow Preview + Tab Merge + Float on Canvas
+  // Pointer-based Photoshop-style Drag & Drop with Live Colored Target Shadow Preview + Tab Merge + Float on Canvas + Mini-Zones
   const hitTestDockTarget = useCallback(
     (
       clientX: number,
       clientY: number,
       draggedId: RightPanelId
-    ): { zone: PanelDockZone | 'float-canvas' | null; index: number; mergeTargetId: RightPanelId | null } => {
+    ): {
+      zone: PanelDockZone | 'float-canvas' | null;
+      index: number;
+      mergeTargetId: RightPanelId | null;
+      targetMiniZoneId: string | null;
+    } => {
       const root = workspaceRef.current;
-      if (!root) return { zone: null, index: 0, mergeTargetId: null };
+      if (!root) return { zone: null, index: 0, mergeTargetId: null, targetMiniZoneId: null };
 
       // Check central float-canvas drop badge if hovering over center canvas
       const floatDropEl = root.querySelector<HTMLElement>('[data-float-canvas-drop]');
@@ -1481,7 +1638,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           clientY >= fRect.top &&
           clientY <= fRect.bottom
         ) {
-          return { zone: 'float-canvas', index: 0, mergeTargetId: null };
+          return { zone: 'float-canvas', index: 0, mergeTargetId: null, targetMiniZoneId: null };
         }
       }
 
@@ -1499,6 +1656,31 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           const isHorizontalZone = zone === 'top' || zone === 'bottom' || el.dataset.dockOrientation === 'horizontal';
           const cards = Array.from(el.querySelectorAll<HTMLElement>('[data-dock-card]'));
 
+          // Detect Mini-Zone / Sub-Zone folder hit inside left-mini / right-mini
+          let targetMiniZoneId: string | null = null;
+          if (zone.endsWith('mini')) {
+            const miniZoneEls = Array.from(
+              el.querySelectorAll<HTMLElement>('[data-mini-zone-drop]')
+            );
+            // Check nested subzones first (they tend to sit inside parent boxes)
+            const orderedDrops = [
+              ...miniZoneEls.filter((mz) => mz.dataset.miniZoneIsSub === 'true'),
+              ...miniZoneEls.filter((mz) => mz.dataset.miniZoneIsSub !== 'true'),
+            ];
+            for (const mz of orderedDrops) {
+              const mRect = mz.getBoundingClientRect();
+              if (
+                clientX >= mRect.left - pad &&
+                clientX <= mRect.right + pad &&
+                clientY >= mRect.top - 2 &&
+                clientY <= mRect.bottom + 2
+              ) {
+                targetMiniZoneId = mz.dataset.miniZoneDrop || null;
+                break;
+              }
+            }
+          }
+
           // Check if pointer is inside top tab-merge strip of another card in main/top/bottom zones
           if (!zone.endsWith('mini')) {
             for (const card of cards) {
@@ -1511,7 +1693,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 clientY >= cRect.top &&
                 clientY <= cRect.top + 32
               ) {
-                return { zone, index: 0, mergeTargetId: cardId };
+                return { zone, index: 0, mergeTargetId: cardId, targetMiniZoneId: null };
               }
             }
           }
@@ -1533,10 +1715,10 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               }
             }
           }
-          return { zone, index: insertIdx, mergeTargetId: null };
+          return { zone, index: insertIdx, mergeTargetId: null, targetMiniZoneId };
         }
       }
-      return { zone: null, index: 0, mergeTargetId: null };
+      return { zone: null, index: 0, mergeTargetId: null, targetMiniZoneId: null };
     },
     []
   );
@@ -1584,6 +1766,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       targetZone: null,
       targetIndex: 0,
       mergeTargetId: null,
+      targetMiniZoneId: null,
     };
     setDragState(initial);
     dragStateRef.current = initial;
@@ -1606,6 +1789,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         targetZone: hit.zone,
         targetIndex: hit.index,
         mergeTargetId: hit.mergeTargetId,
+        targetMiniZoneId: hit.targetMiniZoneId,
       };
       setDragState(next);
       dragStateRef.current = next;
@@ -1645,6 +1829,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           }
         } else if (cur.targetZone) {
           commitLocalDrop(cur.panelId, cur.targetZone, cur.targetIndex);
+          if (cur.targetZone.endsWith('mini') && cur.targetMiniZoneId) {
+            handleMovePanelToMiniZone(cur.panelId, cur.targetMiniZoneId);
+          }
           if (!cur.targetZone.endsWith('mini') && openMiniFlyoutId === cur.panelId) {
             setOpenMiniFlyoutId(null);
           }
@@ -1671,7 +1858,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       window.removeEventListener('pointercancel', handlePointerUp);
       window.removeEventListener('keydown', handleKeyCancel);
     };
-  }, [hitTestDockTarget, commitLocalDrop, openMiniFlyoutId, onChangeFloatingPanels, floatingPanels, onMergePanelsToTabGroup, panelWidths, panelHeights]);
+  }, [
+    hitTestDockTarget,
+    commitLocalDrop,
+    openMiniFlyoutId,
+    onChangeFloatingPanels,
+    floatingPanels,
+    onMergePanelsToTabGroup,
+    panelWidths,
+    panelHeights,
+    handleMovePanelToMiniZone,
+  ]);
 
   const isActivelyDragging = Boolean(dragState?.isDragging);
 
@@ -1865,12 +2062,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onDuplicateLayerToAllFrames={onDuplicateLayerToAllFrames}
                       onDuplicateGroupToAllFrames={onDuplicateGroupToAllFrames}
                       performanceMode={performanceMode}
+                      onOpenVisualHelp={onOpenVisualHelp}
                     />
                     </div>
                   )}
 
                   {/* ========================================================= */}
-                  {/* PANEL 2B: REFERENCIAS VISUALES & DUMMIE 2D MASTER         */}
+                  {/* PANEL 2B: REFERENCIAS VISUALES                            */}
                   {/* ========================================================= */}
                   {panel.id === 'references' && (
                     <div onMouseDownCapture={() => onUiContextFocus?.('references')}>
@@ -1891,22 +2089,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         onUpdateGroup={(id, patch) => onUpdateReferenceGroup?.(id, patch)}
                         onDeleteGroup={(id) => onDeleteReferenceGroup?.(id)}
                         onReorderGroup={(dId, tId) => onReorderReferenceGroup?.(dId, tId)}
-                        dummiePose={dummiePose}
-                        onChangeDummiePose={onChangeDummiePose}
-                        savedDummiePoses={savedDummiePoses}
-                        onSaveDummiePose={onSaveDummiePose}
-                        onDeleteSavedDummiePose={onDeleteSavedDummiePose}
-                        onOpenApplyPoseModal={onOpenApplyPoseModal}
-                        onGenerateDummieFromReference={onGenerateDummieFromReference}
                         pureRefConfig={pureRefConfig}
                         onChangePureRefConfig={onChangePureRefConfig}
                         onCenterAllReferences={onCenterAllReferences}
                         onBringReferenceToFront={onBringReferenceToFront}
                         onActivateMoveReferenceTool={onActivateMoveReferenceTool}
-                        guidesConfig={guidesConfig}
-                        canvasWidth={canvasWidth}
-                        canvasHeight={canvasHeight}
-                        onChangeGuidesConfig={onChangeGuidesConfig}
                       />
                     </div>
                   )}
@@ -1997,51 +2184,149 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   )}
 
                   {/* ========================================================= */}
-                  {/* PANEL 4: SISTEMA IA MODULAR ESPECIALIZADO (10 ÁREAS)       */}
+                  {/* PANEL 4: FX LAB (PANEL LIMPIO)                            */}
                   {/* ========================================================= */}
                   {panel.id === 'ai' && (
                     <AiStudioHub
-                      canvasWidth={canvasWidth}
-                      canvasHeight={canvasHeight}
-                      currentFrame={currentFrame}
-                      currentFrameIndex={currentFrameIndex}
-                      frames={frames}
-                      layers={layers}
-                      currentLayerIndex={currentLayerIndex}
-                      layerGroups={layerGroups}
-                      primaryColor={primaryColor}
-                      primaryAlpha={primaryAlpha}
-                      secondaryColor={secondaryColor}
-                      activePaletteColors={activePaletteColors}
-                      project={project}
-                      stageType={stageType}
-                      stageOpacity={stageOpacity}
-                      groundConfig={groundConfig}
-                      dummyOpponent={dummyOpponent}
-                      combatFx={combatFx}
-                      performanceMode={performanceMode}
-                      references={references}
-                      libraryItems={libraryItems}
-                      dummiePose={dummiePose}
-                      onChangeDummiePose={onChangeDummiePose}
-                      savedDummiePoses={savedDummiePoses}
-                      onSaveDummiePose={onSaveDummiePose}
-                      onDeleteSavedDummiePose={onDeleteSavedDummiePose}
-                      onOpenApplyPoseModal={onOpenApplyPoseModal}
-                      onGenerateDummieFromReference={onGenerateDummieFromReference}
-                      guidesConfig={guidesConfig}
-                      onChangeGuidesConfig={onChangeGuidesConfig}
                       onOpenFxStudio={(initialTab, recipeToEdit) => onOpenFxStudio?.(initialTab, recipeToEdit)}
                       lastGeneratedFxRecipe={lastGeneratedFxRecipe}
-                      onInjectAiVfx={onInjectAiVfx}
-                      onApplyFrameRemix={onApplyFrameRemix}
-                      onGenerateInBetween={onGenerateInBetween}
-                      onInsertInBetweenSequence={onInsertInBetweenSequence}
-                      onInsertAnimationFrames={onInsertAnimationFrames}
-                      onInsertGeneratedGrid={onInsertGeneratedGrid}
-                      onSaveGridToLibrary={onSaveGridToLibrary}
-                      onInsertLibraryItem={onInsertLibraryItem}
-                      onLiveCanvasPreview={onLiveCanvasPreview}
+                      activeLayerFxRecipe={layers[currentLayerIndex]?.fxRecipe || null}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4A: DUMMIE 2.5D & TRANSFERENCIA DE POSES            */}
+                  {/* ========================================================= */}
+                  {panel.id === 'dummie' && dummiePose && onChangeDummiePose && (
+                    <DummieStudioPanel
+                      pose={dummiePose}
+                      onChangePose={onChangeDummiePose}
+                      onTransferPoseToCharacter={(poses, opts) =>
+                        onTransferDummiePoseToCharacter?.(poses, opts)
+                      }
+                      onStudioNotify={onStudioNotify}
+                      activeLayerName={layers[currentLayerIndex]?.name || 'Capa Activa'}
+                      hasActiveCharacterPixels={Boolean(
+                        layers[currentLayerIndex]?.pixels?.some((row) => row?.some(Boolean)) ||
+                          layers[currentLayerIndex]?.tiledStoreId
+                      )}
+                      layers={layers}
+                      currentLayerIndex={currentLayerIndex}
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      animationFps={fps}
+                      sharedRefSession={sharedRefSession}
+                      onChangeSharedRefSession={onChangeSharedRefSession}
+                      sharedActiveRefIndex={sharedActiveRefIndex}
+                      onChangeSharedActiveRefIndex={onChangeSharedActiveRefIndex}
+                      sharedPoseA={sharedPoseA}
+                      sharedPoseB={sharedPoseB}
+                      onChangeSharedPoseA={onChangeSharedPoseA}
+                      onChangeSharedPoseB={onChangeSharedPoseB}
+                      onCommitMotionTransferFrames={onCommitMotionTransferFrames}
+                      onCommitInbetweenFrames={onCommitInbetweenFrames}
+                      onCommitAnalysisLayers={onCommitAnalysisLayers}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4A-1: ANÁLISIS AVANZADO DE REFERENCIAS              */}
+                  {/* ========================================================= */}
+                  {panel.id === 'ref_analysis' && dummiePose && onChangeDummiePose && (
+                    <ReferenceAnalysisPanel
+                      dummiePose={dummiePose}
+                      onChangeDummiePose={onChangeDummiePose}
+                      refSession={sharedRefSession ?? null}
+                      onChangeRefSession={(next) => onChangeSharedRefSession?.(next)}
+                      activeRefIndex={sharedActiveRefIndex}
+                      onChangeActiveRefIndex={(idx) => onChangeSharedActiveRefIndex?.(idx)}
+                      onSendToMotionTransfer={() => {
+                        onFocusPanel?.('motion_transfer');
+                        onStudioNotify?.('Sesión de referencia enviada a Transferencia de Movimiento.');
+                      }}
+                      onSendPoseToInbetween={(slot, nextPose) => {
+                        if (slot === 'A') onChangeSharedPoseA?.(nextPose);
+                        else onChangeSharedPoseB?.(nextPose);
+                        onFocusPanel?.('inbetweens');
+                        onStudioNotify?.(`Pose ${slot} cargada en Inbetweens.`);
+                      }}
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      onCommitAnalysisLayers={onCommitAnalysisLayers}
+                      onStudioNotify={onStudioNotify}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4A-2: TRANSFERENCIA DE MOVIMIENTO                   */}
+                  {/* ========================================================= */}
+                  {panel.id === 'motion_transfer' && dummiePose && onChangeDummiePose && (
+                    <MotionTransferPanel
+                      dummiePose={dummiePose}
+                      onChangeDummiePose={onChangeDummiePose}
+                      refSession={sharedRefSession ?? null}
+                      onChangeRefSession={(next) => onChangeSharedRefSession?.(next)}
+                      activeRefIndex={sharedActiveRefIndex}
+                      onChangeActiveRefIndex={(idx) => onChangeSharedActiveRefIndex?.(idx)}
+                      layers={layers}
+                      currentLayerIndex={currentLayerIndex}
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      onCommitMotionTransferFrames={(items, opts) => {
+                        if (onCommitMotionTransferFrames) {
+                          onCommitMotionTransferFrames(items, opts);
+                        } else {
+                          onTransferDummiePoseToCharacter?.(
+                            items.map((i) => i.pose),
+                            {
+                              scope: 'reference_sequence',
+                              preserveSilhouette: true,
+                              pixelCleanOutlines: opts.pixelCleanOutlines,
+                              depthAwareOcclusion: opts.depthAwareOcclusion,
+                              layerNamePrefix: opts.layerNamePrefix,
+                              sourcePose: opts.sourcePose,
+                            }
+                          );
+                        }
+                      }}
+                      onStudioNotify={onStudioNotify}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4A-3: INBETWEENS PROFESIONALES                      */}
+                  {/* ========================================================= */}
+                  {panel.id === 'inbetweens' && dummiePose && onChangeDummiePose && (
+                    <InbetweensPanel
+                      dummiePose={dummiePose}
+                      onChangeDummiePose={onChangeDummiePose}
+                      poseA={sharedPoseA || createPresetDummiePose('idle')}
+                      poseB={sharedPoseB || createPresetDummiePose('attack')}
+                      onChangePoseA={(next) => onChangeSharedPoseA?.(next)}
+                      onChangePoseB={(next) => onChangeSharedPoseB?.(next)}
+                      layers={layers}
+                      currentLayerIndex={currentLayerIndex}
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      animationFps={fps}
+                      onCommitInbetweenFrames={(framesData) => {
+                        if (onCommitInbetweenFrames) {
+                          onCommitInbetweenFrames(framesData);
+                        } else {
+                          onTransferDummiePoseToCharacter?.(
+                            framesData.map((f) => f.pose),
+                            {
+                              scope: 'reference_sequence',
+                              preserveSilhouette: true,
+                              pixelCleanOutlines: true,
+                              depthAwareOcclusion: true,
+                              layerNamePrefix: 'Inbetween',
+                              sourcePose: sharedPoseA || createPresetDummiePose('idle'),
+                            }
+                          );
+                        }
+                      }}
+                      onStudioNotify={onStudioNotify}
                     />
                   )}
 
@@ -2064,7 +2349,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onCreateSuggestedLayers={(m) => onCreateSuggestedModeLayers?.(m)}
                       onApplyModeGuides={(m) => onApplyModeGuides?.(m)}
                       onInsertTemplate={(tid) => onInsertModeTemplate?.(tid)}
-                      onTriggerModeAi={(kind, hint, cat) => onTriggerModeAi?.(kind, hint, cat)}
                       onOpenFxStudio={(tab, recipe) => onOpenFxStudio?.(tab, recipe)}
                       lastGeneratedFxRecipe={lastGeneratedFxRecipe}
                       activeLayerFxRecipe={layers[currentLayerIndex]?.fxRecipe || null}
@@ -2077,6 +2361,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onAddStageRoleLayer={onAddStageRoleLayer}
                       onSelectTool={onSelectTool}
                       onFocusTilesetsPanel={onFocusTilesetsPanel}
+                      onFocusPanel={onFocusPanel}
                       dummyOpponent={dummyOpponent}
                       onChangeDummyOpponent={onChangeDummyOpponent}
                     />
@@ -2093,6 +2378,47 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onChangeTileToolConfig={onChangeTileToolConfig}
                       onSelectTool={onSelectTool}
                       onCaptureTileFromCanvas={onCaptureTileFromCanvas}
+                      onNotify={onStudioNotify}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4D: STAGE BUILDER + PROP BUILDER 2.5D               */}
+                  {/* ========================================================= */}
+                  {panel.id === 'stage_builder' && (
+                    <StageBuilderPanel
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      layers={layers}
+                      compositeGrid={compositeFrame(currentFrame, canvasWidth, canvasHeight)}
+                      guidesConfig={guidesConfig}
+                      onChangeGuidesConfig={onChangeGuidesConfig}
+                      onOpenGuidesModal={onOpenGuidesModal}
+                      stageParallaxConfig={stageParallaxConfig}
+                      onChangeStageParallaxConfig={onChangeStageParallaxConfig}
+                      onUpdateLayerParallaxSpeed={onUpdateLayerParallaxSpeed}
+                      tilesets={tilesets}
+                      onChangeTilesets={onChangeTilesets}
+                      tileToolConfig={tileToolConfig}
+                      onChangeTileToolConfig={onChangeTileToolConfig}
+                      onCaptureTileFromCanvas={onCaptureTileFromCanvas}
+                      onSelectTool={onSelectTool}
+                      onAddStageRoleLayer={onAddStageRoleLayer}
+                      onCommitStudioGeneratedLayers={onCommitStudioGeneratedLayers}
+                      onNotify={onStudioNotify}
+                    />
+                  )}
+
+                  {/* ========================================================= */}
+                  {/* PANEL 4E: SISTEMA DE ESTILOS & GENERADOR HUD              */}
+                  {/* ========================================================= */}
+                  {panel.id === 'hud_studio' && (
+                    <HudStyleStudioPanel
+                      frames={frames}
+                      currentFrameIndex={currentFrameIndex}
+                      canvasWidth={canvasWidth}
+                      canvasHeight={canvasHeight}
+                      onCommitStudioGeneratedLayers={onCommitStudioGeneratedLayers}
                       onNotify={onStudioNotify}
                     />
                   )}
@@ -2311,15 +2637,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         onSaveSelectionToLibrary?.(name, cat, folder, tags)
                       }
                       hasActiveSelection={hasActiveSelection}
-                      onAddAiLibraryItem={(item) => onAddAiLibraryItem?.(item)}
                       onAddUploadedLibraryItem={(item) => onAddUploadedLibraryItem?.(item)}
                       onUpdateLibraryItem={(id, patch) => onUpdateLibraryItem?.(id, patch)}
                       onDeleteLibraryItem={(id) => onDeleteLibraryItem?.(id)}
-                      activePaletteColors={
-                        activePaletteColors && activePaletteColors.length > 0
-                          ? activePaletteColors
-                          : FIGHTING_GAME_PALETTES[0].colors
-                      }
                       projectName={project?.name || 'PixelClash'}
                     />
                     </div>
@@ -2362,30 +2682,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     </div>
                   )}
 
-                  {panel.id === 'dummie' && (
-                    dummiePose && onChangeDummiePose ? (
-                      <div onMouseDownCapture={() => onUiContextFocus?.('poses')}>
-                        <DummiePosePanel
-                          pose={dummiePose}
-                          onChangePose={onChangeDummiePose}
-                          savedPoses={savedDummiePoses}
-                          onSavePose={(p) => onSaveDummiePose?.(p)}
-                          onDeleteSavedPose={(id) => onDeleteSavedDummiePose?.(id)}
-                          onOpenApplyModal={() => onOpenApplyPoseModal?.()}
-                          references={references}
-                          guidesConfig={guidesConfig}
-                          canvasWidth={canvasWidth}
-                          canvasHeight={canvasHeight}
-                          onChangeGuidesConfig={onChangeGuidesConfig}
-                        />
-                      </div>
-                    ) : (
-                      <div className="p-3 text-[11px]" style={{ color: 'var(--studio-text-muted)' }}>
-                        Activa el esqueleto Dummie 2D desde Referencias o Menú.
-                      </div>
-                    )
-                  )}
-
                   {panel.id === 'palette' && (
                     <PalettePanel
                       primaryColor={primaryColor}
@@ -2419,20 +2715,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onSelectPrimaryColor={onSelectPrimaryColor}
                       onSelectSecondaryColor={onSelectSecondaryColor}
                       onUpdateActivePalette={(cols) => onUpdateActivePalette?.(cols)}
-                    />
-                  )}
-
-                  {panel.id === 'ai_config' && (
-                    <AiConfigPanel
-                      autoApplyAllFrames={autoApplyAllFrames}
-                      onToggleAutoApplyAllFrames={() => onToggleAutoApplyAllFrames?.()}
-                      references={references}
-                      onToggleRefAiGuide={(id, next) => onUpdateReference?.(id, { useAsAiGuide: next })}
-                      onOpenAiPanel={() => {
-                        const aiP = panelOrder.find((p) => p.id === 'ai');
-                        if (aiP && !aiP.visible) togglePanelVisible('ai');
-                        if (aiP && !aiP.expanded) togglePanelExpanded('ai');
-                      }}
                     />
                   )}
 
@@ -2849,6 +3131,26 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 <option value="right-main">Der</option>
               </select>
             )}
+            {onOpenVisualHelp &&
+              (panel.id === 'layers' ||
+                panel.id === 'symmetry' ||
+                panel.id === 'references' ||
+                panel.id === 'timeline' ||
+                panel.id === 'combat' ||
+                panel.id === 'dummie' ||
+                panel.id === 'ref_analysis' ||
+                panel.id === 'motion_transfer' ||
+                panel.id === 'inbetweens') && (
+                <button
+                  type="button"
+                  onClick={() => onOpenVisualHelp(`panel.${panel.id}`)}
+                  title="Ver guía visual de este panel"
+                  className="p-1 rounded hover:opacity-80 cursor-pointer"
+                  style={{ color: 'var(--studio-accent)' }}
+                >
+                  <HelpCircle className="w-3 h-3" />
+                </button>
+              )}
             {onTogglePanelCompact && (
               <button
                 type="button"
@@ -3537,11 +3839,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               : undefined,
           }}
         >
-          {/* Compact / Expanded Mini-Panel Mode Header Control */}
+          {/* Compact / Expanded Mini-Panel Mode Header Control + Mini-Zones Manager Button */}
           {!isEmpty && (
             <div
-              className={`flex items-center shrink-0 pb-1 border-b ${
-                isExpandedRail ? 'justify-between px-1 gap-1' : 'justify-center'
+              className={`flex items-center shrink-0 pb-1 border-b gap-1 ${
+                isExpandedRail ? 'justify-between px-1' : 'justify-center flex-col'
               }`}
               style={{ borderColor: 'var(--studio-border)' }}
             >
@@ -3550,44 +3852,71 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   className="text-[9px] font-mono uppercase tracking-wider truncate"
                   style={{ color: 'var(--studio-text-muted)' }}
                 >
-                  Minipaneles ({miniPanels.length})
+                  Mini-Zonas ({miniPanels.length})
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (onToggleMiniMode) {
-                    onToggleMiniMode(zone);
-                  } else if (isRightSide) {
-                    onResizeRightMini?.(isExpandedRail ? 56 : 176);
-                  } else {
-                    onResizeLeftMini?.(isExpandedRail ? 56 : 176);
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-mini-zone-manager="true"
+                  onClick={() =>
+                    setMiniZoneManagerRail((prev) => (prev === zone ? null : zone))
                   }
-                }}
-                title={
-                  isExpandedRail
-                    ? 'Cambiar minipaneles a Modo Compacto (iconos)'
-                    : 'Expandir minipaneles a Modo Expandido (títulos completos)'
-                }
-                className="p-1 rounded border flex items-center justify-center transition-colors hover:opacity-90 cursor-pointer shrink-0"
-                style={{
-                  backgroundColor: 'var(--studio-bg-card)',
-                  borderColor: 'var(--studio-border)',
-                  color: 'var(--studio-text-muted)',
-                }}
-              >
-                {isRightSide ? (
-                  isExpandedRail ? (
-                    <ChevronsRight className="w-3 h-3" />
-                  ) : (
+                  title="Organizar Mini-Zonas (Crear, Renombrar, Colorear, Reordenar)"
+                  className="p-1 rounded border flex items-center justify-center transition-colors hover:opacity-90 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor:
+                      miniZoneManagerRail === zone
+                        ? 'var(--studio-accent)'
+                        : 'var(--studio-bg-card)',
+                    borderColor:
+                      miniZoneManagerRail === zone
+                        ? 'var(--studio-accent)'
+                        : 'var(--studio-border)',
+                    color:
+                      miniZoneManagerRail === zone
+                        ? 'var(--studio-accent-text)'
+                        : 'var(--studio-text-muted)',
+                  }}
+                >
+                  <FolderPlus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onToggleMiniMode) {
+                      onToggleMiniMode(zone);
+                    } else if (isRightSide) {
+                      onResizeRightMini?.(isExpandedRail ? 56 : 176);
+                    } else {
+                      onResizeLeftMini?.(isExpandedRail ? 56 : 176);
+                    }
+                  }}
+                  title={
+                    isExpandedRail
+                      ? 'Cambiar minipaneles a Modo Compacto (iconos)'
+                      : 'Expandir minipaneles a Modo Expandido (títulos completos)'
+                  }
+                  className="p-1 rounded border flex items-center justify-center transition-colors hover:opacity-90 cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--studio-bg-card)',
+                    borderColor: 'var(--studio-border)',
+                    color: 'var(--studio-text-muted)',
+                  }}
+                >
+                  {isRightSide ? (
+                    isExpandedRail ? (
+                      <ChevronsRight className="w-3 h-3" />
+                    ) : (
+                      <ChevronsLeft className="w-3 h-3" />
+                    )
+                  ) : isExpandedRail ? (
                     <ChevronsLeft className="w-3 h-3" />
-                  )
-                ) : isExpandedRail ? (
-                  <ChevronsLeft className="w-3 h-3" />
-                ) : (
-                  <ChevronsRight className="w-3 h-3" />
-                )}
-              </button>
+                  ) : (
+                    <ChevronsRight className="w-3 h-3" />
+                  )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -3603,87 +3932,205 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </div>
           ) : (
             <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-auto flex flex-col items-stretch gap-1.5 pr-0.5">
-              {miniPanels.map((panel) => {
-                const Icon = PANEL_ICONS[panel.id] || Layers;
-                const isActiveFlyout = openMiniFlyoutId === panel.id;
-                const isBeingDragged = isActivelyDragging && dragState?.panelId === panel.id;
-                const shortLabel = PANEL_SHORT_LABELS[panel.id] || panel.title;
+              {(() => {
+                const miniPanelById = new Map<RightPanelId, RightPanelConfig>();
+                miniPanels.forEach((p) => miniPanelById.set(p.id, p));
 
-                return (
-                  <div
-                    key={panel.id}
-                    className={`w-full shrink-0 flex items-center gap-0.5 ${
-                      isExpandedRail ? 'min-w-max' : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-mini-trigger="true"
-                      data-dock-card={panel.id}
-                      data-panel-id={panel.id}
-                      data-help-id={`panel.${panel.id}`}
-                      onPointerDown={(e) => startPanelDrag(e, panel)}
-                      onClick={() => {
-                        if (suppressNextClickRef.current) return;
-                        setOpenMiniFlyoutId((prev) => (prev === panel.id ? null : panel.id));
-                      }}
-                      title={`${panel.title} · Clic para abrir o arrastra a cualquier costado`}
-                      className={`studio-btn-shape studio-icon-scalable flex-1 rounded-lg border flex transition-all cursor-grab active:cursor-grabbing ${
-                        isExpandedRail
-                          ? 'flex-row items-center justify-start px-2 py-1.5 gap-2 text-left'
-                          : 'flex-col items-center justify-center py-2 px-1 gap-1'
-                      } ${isBeingDragged ? 'opacity-35' : 'opacity-100'}`}
-                      style={{
-                        backgroundColor: isActiveFlyout
-                          ? 'color-mix(in srgb, var(--studio-accent) 20%, var(--studio-bg-card))'
-                          : 'var(--studio-bg-card)',
-                        borderColor: isActiveFlyout ? 'var(--studio-accent)' : 'var(--studio-border)',
-                        color: isActiveFlyout ? 'var(--studio-accent)' : 'var(--studio-text-muted)',
-                      }}
+                const renderMiniPanelButton = (panel: RightPanelConfig) => {
+                  const Icon = PANEL_ICONS[panel.id] || Layers;
+                  const isActiveFlyout = openMiniFlyoutId === panel.id;
+                  const isBeingDragged = isActivelyDragging && dragState?.panelId === panel.id;
+                  const shortLabel = PANEL_SHORT_LABELS[panel.id] || panel.title;
+
+                  return (
+                    <div
+                      key={panel.id}
+                      className={`w-full shrink-0 flex items-center gap-0.5 ${
+                        isExpandedRail ? 'min-w-max' : ''
+                      }`}
                     >
-                      {(isExpandedRail || collapseDisplayMode !== 'name') && (
-                        <Icon className="w-4 h-4 shrink-0" />
-                      )}
-                      {isExpandedRail ? (
-                        <span className="text-[11px] font-semibold leading-tight whitespace-nowrap">
-                          {panel.title}
-                        </span>
-                      ) : (
-                        collapseDisplayMode !== 'icon' && (
-                          <span className="text-[9px] font-semibold leading-none truncate max-w-full">
-                            {shortLabel}
-                          </span>
-                        )
-                      )}
-                    </button>
-
-                    {isWideRail && (
                       <button
                         type="button"
+                        data-mini-trigger="true"
+                        data-dock-card={panel.id}
+                        data-panel-id={panel.id}
+                        data-help-id={`panel.${panel.id}`}
+                        onPointerDown={(e) => startPanelDrag(e, panel)}
                         onClick={() => {
-                          commitLocalDrop(
-                            panel.id,
-                            isRightSide ? 'right-main' : 'left-main',
-                            0
-                          );
-                          if (openMiniFlyoutId === panel.id) setOpenMiniFlyoutId(null);
+                          if (suppressNextClickRef.current) return;
+                          setOpenMiniFlyoutId((prev) => (prev === panel.id ? null : panel.id));
                         }}
-                        title="Expandir y fijar como panel principal"
-                        className="p-1.5 rounded-lg border shrink-0 hover:opacity-90 cursor-pointer"
+                        title={`${panel.title} · Clic para abrir o arrastra entre Zonas/Subzonas`}
+                        className={`studio-btn-shape studio-icon-scalable flex-1 rounded-lg border flex transition-all cursor-grab active:cursor-grabbing ${
+                          isExpandedRail
+                            ? 'flex-row items-center justify-start px-2 py-1.5 gap-2 text-left'
+                            : 'flex-col items-center justify-center py-1.5 px-1 gap-0.5'
+                        } ${isBeingDragged ? 'opacity-35' : 'opacity-100'}`}
                         style={{
-                          backgroundColor: 'var(--studio-bg-card)',
-                          borderColor: 'var(--studio-border)',
-                          color: 'var(--studio-text-muted)',
+                          backgroundColor: isActiveFlyout
+                            ? 'color-mix(in srgb, var(--studio-accent) 20%, var(--studio-bg-card))'
+                            : 'var(--studio-bg-card)',
+                          borderColor: isActiveFlyout ? 'var(--studio-accent)' : 'var(--studio-border)',
+                          color: isActiveFlyout ? 'var(--studio-accent)' : 'var(--studio-text-muted)',
                         }}
                       >
-                        <Maximize2 className="w-3 h-3" />
+                        {(isExpandedRail || collapseDisplayMode !== 'name') && (
+                          <Icon className="w-4 h-4 shrink-0" />
+                        )}
+                        {isExpandedRail ? (
+                          <span className="text-[11px] font-semibold leading-tight whitespace-nowrap">
+                            {panel.title}
+                          </span>
+                        ) : (
+                          collapseDisplayMode !== 'icon' && (
+                            <span className="text-[9px] font-semibold leading-none truncate max-w-full">
+                              {shortLabel}
+                            </span>
+                          )
+                        )}
                       </button>
-                    )}
-                  </div>
-                );
-              })}
 
-              {isTargeted && (
+                      {isWideRail && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            commitLocalDrop(
+                              panel.id,
+                              isRightSide ? 'right-main' : 'left-main',
+                              0
+                            );
+                            if (openMiniFlyoutId === panel.id) setOpenMiniFlyoutId(null);
+                          }}
+                          title="Expandir y fijar como panel principal"
+                          className="p-1.5 rounded-lg border shrink-0 hover:opacity-90 cursor-pointer"
+                          style={{
+                            backgroundColor: 'var(--studio-bg-card)',
+                            borderColor: 'var(--studio-border)',
+                            color: 'var(--studio-text-muted)',
+                          }}
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                };
+
+                const rootZones = resolvedMiniZones
+                  .filter((z) => !z.parentZoneId)
+                  .sort((a, b) => a.order - b.order);
+
+                const renderZoneBlock = (z: MiniZoneConfig, isSubZone: boolean) => {
+                  const zonePanels = z.panelIds
+                    .map((pid) => miniPanelById.get(pid))
+                    .filter((p): p is RightPanelConfig => Boolean(p));
+                  const childSubZones = isSubZone
+                    ? []
+                    : resolvedMiniZones
+                        .filter((sz) => sz.parentZoneId === z.id)
+                        .sort((a, b) => a.order - b.order);
+
+                  const anySubHasPanels = childSubZones.some(
+                    (sz) =>
+                      sz.panelIds.some((pid) => miniPanelById.has(pid)) || sz.dock === zone
+                  );
+                  const shouldShowZone =
+                    zonePanels.length > 0 ||
+                    anySubHasPanels ||
+                    z.dock === zone ||
+                    (isActivelyDragging && dragState?.targetZone === zone);
+
+                  if (!shouldShowZone) return null;
+
+                  const isZoneDropTarget =
+                    isActivelyDragging &&
+                    dragState?.targetZone === zone &&
+                    dragState?.targetMiniZoneId === z.id;
+
+                  return (
+                    <div
+                      key={z.id}
+                      data-mini-zone-drop={z.id}
+                      data-mini-zone-is-sub={isSubZone ? 'true' : 'false'}
+                      className={`flex flex-col gap-1 rounded-md transition-all ${
+                        isSubZone ? 'ml-1.5 pl-1 border-l-2' : ''
+                      }`}
+                      style={{
+                        borderLeftColor: isSubZone ? z.color : undefined,
+                        backgroundColor: isZoneDropTarget
+                          ? `color-mix(in srgb, ${z.color} 22%, transparent)`
+                          : undefined,
+                        outline: isZoneDropTarget ? `1.5px dashed ${z.color}` : undefined,
+                      }}
+                    >
+                      {/* Collapsible Mini-Zone Folder Header */}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleMiniZoneCollapse(z.id)}
+                        title={`${z.name} (${zonePanels.length}) · Clic para ${
+                          z.collapsed ? 'expandir' : 'colapsar'
+                        }`}
+                        className={`w-full flex items-center gap-1 rounded px-1 py-0.5 text-left transition-colors cursor-pointer ${
+                          isExpandedRail ? 'justify-between' : 'justify-center'
+                        }`}
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${z.color} 14%, var(--studio-bg-card))`,
+                          borderLeft: !isSubZone ? `3px solid ${z.color}` : undefined,
+                          color: 'var(--studio-text)',
+                        }}
+                      >
+                        <div className="flex items-center gap-1 min-w-0">
+                          {z.collapsed ? (
+                            <ChevronRight className="w-2.5 h-2.5 shrink-0" style={{ color: z.color }} />
+                          ) : (
+                            <ChevronDown className="w-2.5 h-2.5 shrink-0" style={{ color: z.color }} />
+                          )}
+                          {isExpandedRail ? (
+                            <span className="text-[9px] font-bold tracking-tight truncate">
+                              {z.name}
+                            </span>
+                          ) : (
+                            <span
+                              className="text-[8px] font-bold uppercase tracking-tighter truncate max-w-[30px]"
+                              style={{ color: z.color }}
+                            >
+                              {z.name.slice(0, 4)}
+                            </span>
+                          )}
+                        </div>
+                        {isExpandedRail && (
+                          <span
+                            className="text-[8px] font-mono tabular-nums px-1 rounded"
+                            style={{ color: 'var(--studio-text-muted)' }}
+                          >
+                            {zonePanels.length}
+                          </span>
+                        )}
+                      </button>
+
+                      {/* Zone Panels & Nested Sub-Zones */}
+                      {!z.collapsed && (
+                        <div className="flex flex-col gap-1">
+                          {zonePanels.map((panel) => renderMiniPanelButton(panel))}
+                          {childSubZones.map((sub) => renderZoneBlock(sub, true))}
+                          {isZoneDropTarget && (
+                            <div
+                              className="py-1 rounded border border-dashed text-[8px] font-bold text-center"
+                              style={{ borderColor: z.color, color: z.color }}
+                            >
+                              Soltar en {z.name}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+
+                return rootZones.map((rz) => renderZoneBlock(rz, false));
+              })()}
+
+              {isTargeted && !dragState?.targetMiniZoneId && (
                 <div
                   className="w-full py-2 rounded-lg border-2 border-dashed text-[9px] font-bold text-center shrink-0"
                   style={{
@@ -3695,6 +4142,249 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   + Mini
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Mini-Zones Manager Drawer (Create, Rename, Color, Reorder, Collapse, Subzones) */}
+          {miniZoneManagerRail === zone && !isActivelyDragging && (
+            <div
+              data-mini-zone-manager="true"
+              className={`absolute top-2 ${
+                isRightSide ? 'right-full mr-1.5' : 'left-full ml-1.5'
+              } w-72 max-h-[calc(100%-16px)] flex flex-col border shadow-2xl overflow-hidden z-[75]`}
+              style={{
+                backgroundColor: 'var(--studio-bg-panel)',
+                borderColor: 'var(--studio-border-strong)',
+                borderRadius: 'var(--studio-radius)',
+                color: 'var(--studio-text)',
+              }}
+            >
+              <div
+                className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
+                style={{
+                  backgroundColor: 'var(--studio-bg-elevated)',
+                  borderColor: 'var(--studio-border)',
+                }}
+              >
+                <div className="flex items-center gap-1.5">
+                  <FolderPlus className="w-3.5 h-3.5" style={{ color: 'var(--studio-accent)' }} />
+                  <span className="text-[11px] font-bold">Organizar Mini-Zonas</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMiniZoneManagerRail(null)}
+                  className="p-1 rounded hover:opacity-80 cursor-pointer"
+                  style={{ color: 'var(--studio-text-muted)' }}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="p-2.5 flex flex-col gap-2.5 overflow-y-auto flex-1 min-h-0 text-[10px]">
+                {/* Create New Zone / Subzone */}
+                <div
+                  className="p-2 rounded border flex flex-col gap-1.5"
+                  style={{
+                    backgroundColor: 'var(--studio-bg-card)',
+                    borderColor: 'var(--studio-border)',
+                  }}
+                >
+                  <div className="text-[9px] font-semibold uppercase tracking-wider opacity-75">
+                    Crear Zona o Subzona
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="color"
+                      value={newMiniZoneColor}
+                      onChange={(e) => setNewMiniZoneColor(e.target.value)}
+                      title="Color de zona"
+                      className="w-6 h-6 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                    />
+                    <input
+                      type="text"
+                      value={newMiniZoneName}
+                      onChange={(e) => setNewMiniZoneName(e.target.value)}
+                      placeholder="Nombre de zona..."
+                      className="flex-1 min-w-0 px-2 py-1 rounded border text-[10px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--studio-bg-panel)',
+                        borderColor: 'var(--studio-border)',
+                        color: 'var(--studio-text)',
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={newMiniZoneParentId}
+                      onChange={(e) => setNewMiniZoneParentId(e.target.value)}
+                      className="flex-1 min-w-0 px-1.5 py-1 rounded border text-[10px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--studio-bg-panel)',
+                        borderColor: 'var(--studio-border)',
+                        color: 'var(--studio-text)',
+                      }}
+                    >
+                      <option value="">Zona principal (Raíz)</option>
+                      {resolvedMiniZones
+                        .filter((z) => !z.parentZoneId)
+                        .map((rz) => (
+                          <option key={rz.id} value={rz.id}>
+                            Subzona dentro de: {rz.name}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => handleCreateMiniZone(zone)}
+                      className="px-2.5 py-1 rounded text-[10px] font-semibold cursor-pointer shrink-0"
+                      style={{
+                        backgroundColor: 'var(--studio-accent)',
+                        color: 'var(--studio-accent-text)',
+                      }}
+                    >
+                      + Crear
+                    </button>
+                  </div>
+                </div>
+
+                {/* Zones Tree List */}
+                <div className="flex flex-col gap-1">
+                  {resolvedMiniZones
+                    .filter((z) => !z.parentZoneId)
+                    .sort((a, b) => a.order - b.order)
+                    .map((rz) => {
+                      const subZones = resolvedMiniZones
+                        .filter((sz) => sz.parentZoneId === rz.id)
+                        .sort((a, b) => a.order - b.order);
+
+                      const renderManagerRow = (item: MiniZoneConfig, indent: boolean) => {
+                        const isEditing = editingMiniZoneId === item.id;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded border ${
+                              indent ? 'ml-4' : ''
+                            }`}
+                            style={{
+                              backgroundColor: 'var(--studio-bg-card)',
+                              borderColor: 'var(--studio-border)',
+                              borderLeft: `3px solid ${item.color}`,
+                            }}
+                          >
+                            <div className="flex items-center gap-1 min-w-0 flex-1">
+                              <input
+                                type="color"
+                                value={item.color}
+                                onChange={(e) => handleColorMiniZone(item.id, e.target.value)}
+                                title="Cambiar color de zona"
+                                className="w-4 h-4 rounded border-0 bg-transparent p-0 cursor-pointer shrink-0"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleToggleMiniZoneCollapse(item.id)}
+                                title={item.collapsed ? 'Expandir zona' : 'Colapsar zona'}
+                                className="p-0.5 rounded hover:bg-white/10 cursor-pointer shrink-0"
+                              >
+                                {item.collapsed ? (
+                                  <ChevronRight className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+
+                              {isEditing ? (
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingMiniZoneName}
+                                  onChange={(e) => setEditingMiniZoneName(e.target.value)}
+                                  onBlur={() => {
+                                    handleRenameMiniZone(item.id, editingMiniZoneName);
+                                    setEditingMiniZoneId(null);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      handleRenameMiniZone(item.id, editingMiniZoneName);
+                                      setEditingMiniZoneId(null);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingMiniZoneId(null);
+                                    }
+                                  }}
+                                  className="flex-1 min-w-0 px-1 py-0.5 rounded border text-[10px] outline-none"
+                                  style={{
+                                    backgroundColor: 'var(--studio-bg-panel)',
+                                    borderColor: 'var(--studio-accent)',
+                                    color: 'var(--studio-text)',
+                                  }}
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  onDoubleClick={() => {
+                                    setEditingMiniZoneId(item.id);
+                                    setEditingMiniZoneName(item.name);
+                                  }}
+                                  onClick={() => {
+                                    setEditingMiniZoneId(item.id);
+                                    setEditingMiniZoneName(item.name);
+                                  }}
+                                  title="Clic para renombrar zona"
+                                  className="flex-1 text-left truncate font-semibold hover:underline cursor-pointer"
+                                >
+                                  {item.name}
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <span className="text-[9px] font-mono opacity-60 px-1">
+                                {item.panelIds.length}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleReorderMiniZone(item.id, -1)}
+                                title="Subir zona"
+                                className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleReorderMiniZone(item.id, 1)}
+                                title="Bajar zona"
+                                className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                              {resolvedMiniZones.filter((z) => !z.parentZoneId).length > 1 ||
+                              indent ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteMiniZone(item.id)}
+                                  title="Eliminar zona (conservará sus paneles)"
+                                  className="p-0.5 rounded text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      };
+
+                      return (
+                        <React.Fragment key={rz.id}>
+                          {renderManagerRow(rz, false)}
+                          {subZones.map((sz) => renderManagerRow(sz, true))}
+                        </React.Fragment>
+                      );
+                    })}
+                </div>
+
+                <div className="text-[9px] opacity-65 pt-1 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                  Arrastra cualquier minipanel directamente sobre una zona o subzona para moverlo. Las herramientas nuevas se heredan automáticamente según su categoría.
+                </div>
+              </div>
             </div>
           )}
 

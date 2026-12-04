@@ -11,7 +11,6 @@ import {
   ChevronRight,
   FlipHorizontal,
   FlipVertical,
-  Sparkles,
   Anchor,
   Camera,
   Folder,
@@ -25,7 +24,6 @@ import {
   ZoomIn,
   ZoomOut,
   Focus,
-  UserCheck,
   Hand,
   MousePointer2,
   Map as MapIcon,
@@ -36,15 +34,12 @@ import {
   Move,
 } from 'lucide-react';
 import {
-  DummiePose,
-  GuidesConfig,
   PureRefConfig,
   ReferenceAnchorMode,
   ReferenceBlendMode,
   ReferenceGroup,
   ReferenceItem,
 } from '../types';
-import { DummiePosePanel } from './DummiePosePanel';
 import { StudioSlider } from './StudioSlider';
 
 interface ReferencesPanelProps {
@@ -59,22 +54,11 @@ interface ReferencesPanelProps {
   onUpdateGroup: (id: string, patch: Partial<ReferenceGroup>) => void;
   onDeleteGroup: (id: string) => void;
   onReorderGroup: (dragGroupId: string, targetGroupId: string) => void;
-  dummiePose?: DummiePose;
-  onChangeDummiePose?: (next: DummiePose) => void;
-  savedDummiePoses?: DummiePose[];
-  onSaveDummiePose?: (pose: DummiePose) => void;
-  onDeleteSavedDummiePose?: (id: string) => void;
-  onOpenApplyPoseModal?: () => void;
-  onGenerateDummieFromReference?: (ref: ReferenceItem) => void;
   pureRefConfig?: PureRefConfig;
   onChangePureRefConfig?: (next: PureRefConfig) => void;
   onCenterAllReferences?: () => void;
   onBringReferenceToFront?: (id: string) => void;
   onActivateMoveReferenceTool?: () => void;
-  guidesConfig?: GuidesConfig;
-  canvasWidth?: number;
-  canvasHeight?: number;
-  onChangeGuidesConfig?: (next: GuidesConfig) => void;
 }
 
 const BLEND_MODES: { id: ReferenceBlendMode; label: string }[] = [
@@ -99,24 +83,13 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
   onUpdateGroup,
   onDeleteGroup,
   onReorderGroup,
-  dummiePose,
-  onChangeDummiePose,
-  savedDummiePoses = [],
-  onSaveDummiePose,
-  onDeleteSavedDummiePose,
-  onOpenApplyPoseModal,
-  onGenerateDummieFromReference,
   pureRefConfig = { enabled: false, alwaysOnTop: true, globalOpacity: 1, panX: 0, panY: 0, zoom: 1 },
   onChangePureRefConfig,
   onCenterAllReferences,
   onBringReferenceToFront,
   onActivateMoveReferenceTool,
-  guidesConfig,
-  canvasWidth,
-  canvasHeight,
-  onChangeGuidesConfig,
 }) => {
-  const [subTab, setSubTab] = useState<'board' | 'images' | 'groups' | 'ai_refs' | 'dummie'>('board');
+  const [subTab, setSubTab] = useState<'board' | 'images' | 'groups'>('board');
   const [boardExpanded, setBoardExpanded] = useState(false);
   const [boardPan, setBoardPan] = useState({ x: 40, y: 24 });
   const [boardZoom, setBoardZoom] = useState(1);
@@ -148,7 +121,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
   } | null>(null);
 
   const activeRef = references.find((r) => r.id === activeReferenceId) || null;
-  const aiGuideCount = references.filter((r) => r.useAsAiGuide).length;
 
   const visibleBoardRefs = useMemo(() => {
     const groupMap = new Map(referenceGroups.map((g) => [g.id, g]));
@@ -600,7 +572,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
                         {refItem.name}
                       </span>
                       <div className="flex items-center gap-0.5 shrink-0">
-                        {refItem.useAsAiGuide && <Sparkles className="w-2.5 h-2.5 text-purple-400" />}
                         {refItem.locked && <Lock className="w-2.5 h-2.5 text-amber-400" />}
                       </div>
                     </div>
@@ -743,18 +714,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
               <ArrowUpToLine className="w-3 h-3" />
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => onUpdateReference(ref.id, { useAsAiGuide: !ref.useAsAiGuide })}
-            title="Usar esta referencia como guía visual para los generadores IA"
-            className="p-1 rounded transition-colors"
-            style={{
-              color: ref.useAsAiGuide ? '#a855f7' : 'var(--studio-text-muted)',
-              backgroundColor: ref.useAsAiGuide ? 'rgba(168, 85, 247, 0.16)' : 'transparent',
-            }}
-          >
-            <Sparkles className="w-3 h-3" />
-          </button>
           <button
             type="button"
             onClick={() => onUpdateReference(ref.id, { visible: !ref.visible })}
@@ -939,9 +898,9 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
         )}
       </div>
 
-      {/* Sub-Tabs inside Referencias: Mesa | Lista | Grupos | Refs IA | Dummie */}
+      {/* Sub-Tabs inside Referencias: Mesa | Lista | Grupos */}
       <div
-        className="grid grid-cols-5 gap-0.5 p-0.5 rounded-lg border"
+        className="grid grid-cols-3 gap-0.5 p-0.5 rounded-lg border"
         style={{ backgroundColor: 'var(--studio-bg-bar)', borderColor: 'var(--studio-border)' }}
       >
         {(
@@ -949,8 +908,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
             ['board', 'Mesa'],
             ['images', 'Lista'],
             ['groups', 'Grupos'],
-            ['ai_refs', 'Refs IA'],
-            ['dummie', 'Dummie'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -968,35 +925,7 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
         ))}
       </div>
 
-      {subTab === 'dummie' && dummiePose && onChangeDummiePose ? (
-        <DummiePosePanel
-          pose={dummiePose}
-          onChangePose={onChangeDummiePose}
-          savedPoses={savedDummiePoses}
-          onSavePose={(p) => onSaveDummiePose?.(p)}
-          onDeleteSavedPose={(id) => onDeleteSavedDummiePose?.(id)}
-          onOpenApplyModal={() => onOpenApplyPoseModal?.()}
-          references={references}
-          guidesConfig={guidesConfig}
-          canvasWidth={canvasWidth}
-          canvasHeight={canvasHeight}
-          onChangeGuidesConfig={onChangeGuidesConfig}
-        />
-      ) : subTab === 'ai_refs' ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
-            Referencias marcadas como guía visual para IA ({aiGuideCount}). Activa el ícono ✨ en cualquier imagen.
-          </p>
-          {references.filter((r) => r.useAsAiGuide).length === 0 ? (
-            <div className="p-4 rounded-lg border text-center text-[11px]" style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-text-muted)' }}>
-              Aún no hay imágenes marcadas como Guía IA.
-            </div>
-          ) : (
-            references.filter((r) => r.useAsAiGuide).map((ref) => renderRefRow(ref))
-          )}
-        </div>
-      ) : (
-        <>
+      <>
           {subTab === 'board' && renderRefBoard(false)}
 
           {subTab !== 'board' && (
@@ -1023,7 +952,7 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
           {/* Top Action Bar */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--studio-text-muted)' }}>
-              {references.length} Refs · {aiGuideCount} Guía IA
+              {references.length} Refs
             </span>
             <button
               type="button"
@@ -1277,21 +1206,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
                   {activeRef.name}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  {onGenerateDummieFromReference && (
-                    <button
-                      type="button"
-                      onClick={() => onGenerateDummieFromReference(activeRef)}
-                      title="Extraer pose de silueta al Dummie 2.5D"
-                      className="px-1.5 py-0.5 rounded border text-[9px] font-bold flex items-center gap-1 hover:opacity-90"
-                      style={{
-                        borderColor: 'var(--studio-accent)',
-                        color: 'var(--studio-accent)',
-                      }}
-                    >
-                      <UserCheck className="w-3 h-3" />
-                      <span>Pose Dummie</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -1444,12 +1358,12 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
                 </div>
               </div>
 
-              {/* Lock & Use As AI Guide */}
-              <div className="grid grid-cols-2 gap-1.5">
+              {/* Lock */}
+              <div className="flex">
                 <button
                   type="button"
                   onClick={() => onUpdateReference(activeRef.id, { locked: !activeRef.locked })}
-                  className="py-1.5 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1"
+                  className="w-full py-1.5 px-2 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1"
                   style={{
                     backgroundColor: activeRef.locked ? 'var(--studio-bg-elevated)' : 'rgba(16,185,129,0.16)',
                     borderColor: activeRef.locked ? 'var(--studio-border-strong)' : '#10b981',
@@ -1459,27 +1373,10 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
                   {activeRef.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
                   <span>{activeRef.locked ? 'Bloqueada (Fija)' : 'Libre (Mover)'}</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => onUpdateReference(activeRef.id, { useAsAiGuide: !activeRef.useAsAiGuide })}
-                  className="py-1.5 px-2 rounded-lg border text-[10px] font-bold flex items-center justify-center gap-1"
-                  style={{
-                    backgroundColor: activeRef.useAsAiGuide
-                      ? 'rgba(168, 85, 247, 0.22)'
-                      : 'var(--studio-bg-elevated)',
-                    borderColor: activeRef.useAsAiGuide ? '#a855f7' : 'var(--studio-border-strong)',
-                    color: activeRef.useAsAiGuide ? '#d8b4fe' : 'var(--studio-text-muted)',
-                  }}
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>Usar como guía IA</span>
-                </button>
               </div>
             </div>
           )}
-        </>
-      )}
+      </>
 
       {/* Expanded Full-Screen Reference Board Modal */}
       {boardExpanded && (

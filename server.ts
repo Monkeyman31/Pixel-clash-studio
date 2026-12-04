@@ -693,17 +693,16 @@ app.post('/api/ai/character-generate', async (req, res) => {
       .join(', ');
 
     const modeDirectives: Record<string, string> = {
-      create: 'CHARACTER CREATION: Design a complete original fighting-game pixel-art character matching the target style and proportions.',
-      variation: 'CHARACTER REDESIGN / VARIATION: Generate an expressive costume/stance redesign while respecting preserved character identity traits.',
-      recolor: 'CHARACTER RECOLOR / 2P PALETTE: Keep linework & shading intact while remapping hue ramps harmonically to target palette.',
-      outfit: 'OUTFIT CHANGE: Change clothing/armor cleanly while keeping face, hair, anatomy, and pose completely intact.',
-      anatomy: 'ADAPT POSE / ANATOMY: Adjust muscularity, height/build, or fighting pose cohesively as one intact character.',
-      reference_adapt: 'REFERENCE ADAPTATION: Faithfully adapt the attached reference character into crisp pixel art honoring silhouette, hair, outfit, accessories, and posture.',
+      recolor: 'CHARACTER RECOLOR / 2P PALETTE: NEVER invent a new character. Keep exact anatomy, silhouette, pose, linework & shading intact while remapping hue ramps harmonically to target palette.',
+      outfit: 'OUTFIT CHANGE (PRESERVE IDENTITY): Keep the exact character face, hair, body proportions, and pose from the canvas/reference while adapting only the requested clothing/armor.',
+      anatomy: 'ADAPT POSE / PROPORTIONS: Adapt the EXISTING canvas character into the requested pose or muscular/proportion tweak cohesively without inventing a different character design.',
+      reference_adapt: 'REFERENCE ADAPTATION: Faithfully adapt the existing canvas character or attached reference into crisp pixel art honoring exact silhouette, hair, outfit, accessories, and posture. Do NOT invent random unrelated traits.',
       clean_sprite: 'CLEAN & POLISH SPRITE: Preserve exact character design and pose, remove stray 1px orphan noise, fill accidental holes, unify outline thickness, and clamp cleanly to target palette.',
     };
 
-    const systemInstruction = `You are a lead pixel-art character designer for 2D fighting games (Street Fighter, KOF, Garou, Skullgirls, Guilty Gear).
-${modeDirectives[String(taskMode)] || modeDirectives.variation}
+    const systemInstruction = `You are a lead pixel-art character adaptation specialist for 2D fighting games (Street Fighter, KOF, Garou, Skullgirls, Guilty Gear).
+PRIORITY RULE: Adapt the existing character shown in the canvas/reference. NEVER invent an unrelated random character or discard core silhouette/design identity.
+${modeDirectives[String(taskMode)] || modeDirectives.reference_adapt}
 ${contextualDirective}
 PRESERVE STRICTLY: ${preserveList || 'silhouette, proportions, design'}.
 REFERENCE FIDELITY: ${referenceFidelity.toUpperCase()} — Respect silhouette, hair, outfit, accessories, proportions, and posture without chopping limbs or adding stray 1px noise.
@@ -717,7 +716,7 @@ Output ONLY valid JSON:
 Rules: Grid ${width}x${height} (0..${width - 1}, 0..${height - 1}), crisp solid #rrggbb hex colors, transparent background.`;
 
     parts.push({
-      text: `Character Task (${taskMode}): "${prompt || 'Guerrero pixel art'}". Fidelity: ${referenceFidelity}, Style: ${styleProfile}, Preserve: ${preserveList}, Size: ${width}x${height}.`,
+      text: `Character Adaptation Task (${taskMode}): "${prompt || 'Adaptar personaje base conservando diseño y paleta'}". Fidelity: ${referenceFidelity}, Style: ${styleProfile}, Preserve: ${preserveList}, Size: ${width}x${height}.`,
     });
 
     const response = await ai.models.generateContent({
@@ -728,7 +727,71 @@ Rules: Grid ${width}x${height} (0..${width - 1}, 0..${height - 1}), crisp solid 
     return res.json(JSON.parse(response.text || '{}'));
   } catch (error: any) {
     console.error('Error in character-generate:', error);
-    return res.status(500).json({ error: error.message || 'Failed to generate character with AI' });
+    return res.status(500).json({ error: error.message || 'Failed to adapt character with AI' });
+  }
+});
+
+// API: Hybrid Reference Anatomical Recognition (Head, Torso, Pelvis, Arms, Hands, Legs, Feet)
+app.post('/api/ai/analyze-reference', async (req, res) => {
+  try {
+    const { imageBase64, sourceName = 'Referencia' } = req.body;
+    if (!ai) {
+      return res.status(200).json({
+        fallback: true,
+        notes: 'GEMINI_API_KEY no configurada. Se utilizó detección anatómica local editable.',
+      });
+    }
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({ error: 'imageBase64 requerido' });
+    }
+
+    const match = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+    if (!match) {
+      return res.status(200).json({ fallback: true, notes: 'Formato no multimodal; detección local aplicada.' });
+    }
+
+    const systemInstruction = `You are a technical rigging and anatomical pose-recognition analyzer for 2D character sprites and fighting game references.
+Locate the normalized center (0.0 to 1.0 in image X and Y coordinates, where (0,0) is top-left and (1,1) is bottom-right) of every visible anatomical region:
+- head, torso, pelvis
+- arm_l (left elbow/arm), arm_r (right elbow/arm)
+- hand_l, hand_r
+- leg_l (left knee/leg), leg_r (right knee/leg)
+- foot_l, foot_r
+Return ONLY valid JSON matching:
+{
+  "notes": string,
+  "parts": {
+    "head": {"x": number, "y": number, "confidence": number},
+    "torso": {"x": number, "y": number, "confidence": number},
+    "pelvis": {"x": number, "y": number, "confidence": number},
+    "arm_l": {"x": number, "y": number, "confidence": number},
+    "arm_r": {"x": number, "y": number, "confidence": number},
+    "hand_l": {"x": number, "y": number, "confidence": number},
+    "hand_r": {"x": number, "y": number, "confidence": number},
+    "leg_l": {"x": number, "y": number, "confidence": number},
+    "leg_r": {"x": number, "y": number, "confidence": number},
+    "foot_l": {"x": number, "y": number, "confidence": number},
+    "foot_r": {"x": number, "y": number, "confidence": number}
+  }
+}`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: [
+        { inlineData: { mimeType: match[1], data: match[2] } },
+        { text: `Analyze anatomical landmarks for reference "${sourceName}" in normalized 0..1 coordinates.` },
+      ],
+      config: { systemInstruction, responseMimeType: 'application/json' },
+    });
+
+    const parsed = JSON.parse(response.text || '{}');
+    return res.json(parsed);
+  } catch (error: any) {
+    console.error('Error in /api/ai/analyze-reference:', error);
+    return res.status(200).json({
+      fallback: true,
+      notes: 'Se aplicó detección anatómica local debido a error temporal de análisis multimodal.',
+    });
   }
 });
 
@@ -814,6 +877,97 @@ Rules: Return exactly ${safeCount} frames in "frames", each ${width}x${height} (
   } catch (error: any) {
     console.error('Error in animation-generate:', error);
     return res.status(500).json({ error: error.message || 'Failed to generate animation with AI' });
+  }
+});
+
+// API: 2D Motion Transfer (GIF / WEBP / Spritesheet / PNG Sequence -> Canvas Character)
+app.post('/api/ai/motion-transfer', async (req, res) => {
+  try {
+    const {
+      targetCharacterBase64,
+      referenceKeyframesBase64 = [],
+      poseSequenceSummary = '',
+      fidelity = 'exact',
+      useDummieBridge = true,
+      width = 48,
+      height = 48,
+      frameCount = 4,
+      palette = [],
+      styleMode = 'keep',
+      styleProfile = 'kof',
+      contextAnalysis,
+      trainedProfile,
+      coherenceLevel = 'high',
+      referenceProject,
+    } = req.body;
+
+    if (!ai) {
+      return res.status(503).json({ error: 'GEMINI_API_KEY not configured on server.', fallback: true });
+    }
+
+    const safeCount = Math.max(2, Math.min(12, Math.round(Number(frameCount) || 4)));
+    const parts: any[] = [];
+
+    if (typeof targetCharacterBase64 === 'string') {
+      const m = targetCharacterBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+      if (m) parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+    }
+
+    if (Array.isArray(referenceKeyframesBase64)) {
+      for (const b64 of referenceKeyframesBase64.slice(0, 6)) {
+        if (typeof b64 !== 'string') continue;
+        const m = b64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+        if (m) parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+      }
+    }
+
+    const contextualDirective = buildContextualDirective(
+      styleMode,
+      styleProfile,
+      0,
+      contextAnalysis,
+      palette,
+      { trainedProfile, coherenceLevel, referenceMode: 'strict', poseFidelity: fidelity === 'exact' ? 'exact' : 'high', referenceProject }
+    );
+
+    const fidelityDirective =
+      fidelity === 'exact'
+        ? 'EXACT COPY MODE: Match reference poses, limb angles, silhouette balance, energy, and frame timing 1:1 while preserving 100% of the target character design.'
+        : fidelity === 'follow'
+        ? 'FOLLOW REFERENCE MODE: Closely track reference poses, arcs, and timing while adapting cleanly to the target character proportions.'
+        : 'FREE INTERPRETATION MODE: Preserve motion direction and action intent while allowing natural stylistic weight for the target character.';
+
+    const systemInstruction = `You are an elite 2D Motion Capture & Sprite Retargeting Specialist.
+The FIRST attached image is INPUT B (the EXISTING TARGET CHARACTER on canvas).
+The remaining attached images are INPUT A (motion reference keyframes).
+CRITICAL IDENTITY LOCK RULES:
+- NEVER generate a new character.
+- NEVER reinterpret visual art style or change outline thickness.
+- NEVER change outfit, hair, face, proportions archetype, or colors (use ONLY the character's existing palette).
+- ONLY make INPUT B execute the animation poses & motion arcs extracted from INPUT A.
+${fidelityDirective}
+${useDummieBridge ? 'Use the Dummie 2.5D articulated joint chain as intermediate anatomical bridge.' : ''}
+${contextualDirective}
+Output ONLY valid JSON:
+{
+  "frames": [[{"x": number, "y": number, "color": string}]],
+  "directorNotes": string
+}
+Rules: Return ${safeCount} frames of ${width}x${height} crisp #rrggbb pixels matching INPUT B's exact palette and design.`;
+
+    parts.push({
+      text: `Transfer motion onto INPUT B character. Fidelity: ${fidelity}. Frames: ${safeCount}. ${poseSequenceSummary}`,
+    });
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: parts,
+      config: { systemInstruction, responseMimeType: 'application/json' },
+    });
+    return res.json(JSON.parse(response.text || '{}'));
+  } catch (error: any) {
+    console.error('Error in motion-transfer:', error);
+    return res.status(500).json({ error: error.message || 'Failed to transfer motion with AI' });
   }
 });
 

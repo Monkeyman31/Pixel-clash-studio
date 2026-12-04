@@ -41,6 +41,7 @@ import {
   ArrowRight,
   Shapes,
   LayoutGrid,
+  HelpCircle,
 } from 'lucide-react';
 import {
   BrushSettings,
@@ -141,6 +142,7 @@ interface ToolbarProps {
   onChangeToolOrder?: (next: ToolType[]) => void;
   uiEditMode?: boolean;
   onToggleUiEditMode?: () => void;
+  onOpenVisualHelp?: (helpId: string) => void;
 }
 
 const TOOLS: {
@@ -294,6 +296,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onChangeToolOrder,
   uiEditMode = false,
   onToggleUiEditMode,
+  onOpenVisualHelp,
 }) => {
   void ditherPattern;
   void onChangeDitherPattern;
@@ -903,13 +906,31 @@ export const Toolbar: React.FC<ToolbarProps> = ({
                   {flyoutState.group === 'bucket' && 'Bote de Pintura y Degradado'}
                   {flyoutState.group === 'shape' && 'Herramienta Forma'}
                 </span>
-                <span>
-                  {flyoutState.group === 'move' && 'V'}
-                  {flyoutState.group === 'select' && 'M'}
-                  {flyoutState.group === 'lasso' && 'Q'}
-                  {flyoutState.group === 'bucket' && 'G'}
-                  {flyoutState.group === 'shape' && 'U / C'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span>
+                    {flyoutState.group === 'move' && 'V'}
+                    {flyoutState.group === 'select' && 'M'}
+                    {flyoutState.group === 'lasso' && 'Q'}
+                    {flyoutState.group === 'bucket' && 'G'}
+                    {flyoutState.group === 'shape' && 'U / C'}
+                  </span>
+                  {onOpenVisualHelp && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const targetHelp =
+                          flyoutState.group === 'shape' ? 'tool.rectangle' : `tool.${flyoutState.group}`;
+                        setFlyoutState(null);
+                        onOpenVisualHelp(targetHelp);
+                      }}
+                      title="Ver guía visual de esta herramienta"
+                      className="p-0.5 rounded hover:bg-white/10 text-amber-300 cursor-pointer"
+                    >
+                      <HelpCircle className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {flyoutState.group === 'move' &&
@@ -1181,6 +1202,27 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         >
           <ArrowLeftRight className="w-3.5 h-3.5" />
         </button>
+
+        {/* Active Tool Visual Help Quick Trigger */}
+        {onOpenVisualHelp && (
+          <button
+            type="button"
+            onClick={() => {
+              const mappedId =
+                activeTool === 'circle'
+                  ? 'tool.rectangle'
+                  : activeTool === 'direct_select'
+                  ? 'tool.move'
+                  : `tool.${activeTool}`;
+              onOpenVisualHelp(mappedId);
+            }}
+            title="Ayuda visual de la herramienta activa (Lazo, Lápiz, Varita...)"
+            className="p-1 rounded transition-colors hover:opacity-90 cursor-pointer"
+            style={{ color: 'var(--studio-accent)' }}
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {/* H & V Edge Resize Handles for standalone Toolbar */}

@@ -1,13 +1,17 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Compass,
   HelpCircle,
   Keyboard,
   MapPin,
+  Pause,
+  Play,
   PlayCircle,
   Search,
   Sparkles,
+  Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -33,200 +37,508 @@ const CATEGORIES: ('Todas' | HelpCategory)[] = [
   'Dibujo y Simetría',
   'Capas y Transformación',
   'Animación y Combate',
-  'Referencias e IA',
+  'Referencias',
   'Interfaz y Proyecto',
 ];
 
-const HelpVisualDiagram: React.FC<{ demoType: HelpDemoType }> = ({ demoType }) => {
-  switch (demoType) {
-    case 'symmetry':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <defs>
-            <pattern id="symGrid" width="12" height="12" patternUnits="userSpaceOnUse">
-              <path d="M 12 0 L 0 0 0 12" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="180" height="86" fill="url(#symGrid)" />
-          <line x1="90" y1="6" x2="90" y2="80" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4 3" />
-          <line x1="18" y1="43" x2="162" y2="43" stroke="#38bdf8" strokeWidth="1" strokeDasharray="3 3" opacity="0.55" />
-          <rect x="44" y="20" width="10" height="10" fill="#fbbf24" rx="1" />
-          <rect x="54" y="30" width="10" height="10" fill="#fbbf24" rx="1" />
-          <rect x="126" y="20" width="10" height="10" fill="#38bdf8" opacity="0.85" rx="1" />
-          <rect x="116" y="30" width="10" height="10" fill="#38bdf8" opacity="0.85" rx="1" />
-          <circle cx="49" cy="25" r="9" fill="none" stroke="#fbbf24" strokeDasharray="2 2" />
-          <circle cx="131" cy="25" r="9" fill="none" stroke="#38bdf8" strokeDasharray="2 2" />
-          <text x="10" y="78" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            Eje + Réplica en vivo
-          </text>
-        </svg>
-      );
-    case 'transform_rotate':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <g transform="translate(90 44) rotate(-18)">
-            <rect x="-26" y="-18" width="52" height="36" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" strokeWidth="1.5" />
-            <rect x="-29" y="-21" width="6" height="6" fill="#fff" stroke="#0284c7" />
-            <rect x="23" y="-21" width="6" height="6" fill="#fff" stroke="#0284c7" />
-            <rect x="-29" y="15" width="6" height="6" fill="#fff" stroke="#0284c7" />
-            <rect x="23" y="15" width="6" height="6" fill="#fff" stroke="#0284c7" />
-            <circle cx="0" cy="0" r="4" fill="none" stroke="#fbbf24" strokeWidth="1.5" />
-            <line x1="-6" y1="0" x2="6" y2="0" stroke="#fbbf24" strokeWidth="1" />
-            <line x1="0" y1="-6" x2="0" y2="6" stroke="#fbbf24" strokeWidth="1" />
-          </g>
-          <path d="M 122 14 A 18 18 0 0 1 136 28" fill="none" stroke="#fbbf24" strokeWidth="1.8" />
-          <polygon points="136,30 132,24 139,24" fill="#fbbf24" />
-          <text x="10" y="78" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            Fuera de esquina = Rotar ↻ (Shift 15°)
-          </text>
-        </svg>
-      );
-    case 'references_board':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="14" y="12" width="38" height="28" rx="3" fill="#1e293b" stroke="#64748b" />
-          <rect x="64" y="20" width="44" height="32" rx="3" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.5" />
-          <rect x="122" y="10" width="32" height="24" rx="3" fill="#1e293b" stroke="#38bdf8" />
-          <rect x="124" y="48" width="48" height="30" rx="2" fill="#090d16" stroke="#475569" />
-          <rect x="136" y="54" width="18" height="12" fill="none" stroke="#fbbf24" strokeWidth="1" />
-          <text x="127" y="75" fill="#94a3b8" fontSize="7" fontFamily="monospace">
-            Minimapa
-          </text>
-          <text x="10" y="78" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            Mesa Infinita (Pan + Zoom)
-          </text>
-        </svg>
-      );
-    case 'layers_blend':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="24" y="14" width="132" height="16" rx="3" fill="#1e293b" stroke="#334155" />
-          <rect x="30" y="18" width="8" height="8" rx="1" fill="#fbbf24" />
-          <rect x="44" y="20" width="54" height="4" rx="2" fill="#e2e8f0" />
-          <rect x="24" y="34" width="132" height="16" rx="3" fill="#172033" stroke="#38bdf8" />
-          <rect x="30" y="38" width="8" height="8" rx="1" fill="#38bdf8" />
-          <rect x="44" y="40" width="72" height="4" rx="2" fill="#bae6fd" />
-          <rect x="24" y="54" width="132" height="16" rx="3" fill="#111726" stroke="#334155" />
-          <rect x="30" y="58" width="8" height="8" rx="1" fill="#a855f7" />
-          <rect x="44" y="60" width="46" height="4" rx="2" fill="#94a3b8" />
-        </svg>
-      );
-    case 'hitbox_combat':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="42" y="18" width="34" height="52" fill="rgba(34,197,94,0.22)" stroke="#22c55e" strokeWidth="1.5" />
-          <rect x="66" y="26" width="52" height="18" fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth="1.5" />
-          <rect x="114" y="20" width="32" height="48" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" strokeDasharray="3 2" />
-          <text x="12" y="14" fill="#86efac" fontSize="8" fontFamily="monospace">
-            Hurtbox
-          </text>
-          <text x="72" y="21" fill="#fca5a5" fontSize="8" fontFamily="monospace">
-            Hitbox
-          </text>
-        </svg>
-      );
-    case 'timeline_anim':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="12" y="14" width="54" height="12" rx="2" fill="#0ea5e9" opacity="0.3" stroke="#38bdf8" />
-          <text x="18" y="23" fill="#bae6fd" fontSize="8" fontFamily="monospace">
-            Grupo: Idle
-          </text>
-          <rect x="12" y="32" width="32" height="36" rx="3" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.5" />
-          <rect x="48" y="32" width="32" height="36" rx="3" fill="#1e293b" stroke="#475569" />
-          <rect x="84" y="32" width="32" height="36" rx="3" fill="#1e293b" stroke="#475569" />
-          <rect x="120" y="32" width="32" height="36" rx="3" fill="#1e293b" stroke="#475569" />
-          <text x="17" y="64" fill="#fbbf24" fontSize="7" fontFamily="monospace">
-            0.1s
-          </text>
-          <text x="53" y="64" fill="#94a3b8" fontSize="7" fontFamily="monospace">
-            0.05s
-          </text>
-        </svg>
-      );
-    case 'eyedropper_loupe':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <circle cx="62" cy="43" r="24" fill="#1e293b" stroke="#fbbf24" strokeWidth="2" />
-          <rect x="56" y="37" width="12" height="12" fill="#f43f5e" stroke="#fff" strokeWidth="1" />
-          <rect x="102" y="22" width="60" height="14" rx="2" fill="#f43f5e" />
-          <rect x="102" y="42" width="28" height="12" rx="2" fill="#fb7185" />
-          <rect x="134" y="42" width="28" height="12" rx="2" fill="#9f1239" />
-          <text x="102" y="68" fill="#cbd5e1" fontSize="8" fontFamily="monospace">
-            #F43F5E · Sombras
-          </text>
-        </svg>
-      );
-    case 'vector_curve':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <path d="M 24 62 C 52 16, 122 72, 156 22" fill="none" stroke="#38bdf8" strokeWidth="2.5" />
-          <line x1="24" y1="62" x2="52" y2="16" stroke="#94a3b8" strokeDasharray="2 2" />
-          <line x1="156" y1="22" x2="122" y2="72" stroke="#94a3b8" strokeDasharray="2 2" />
-          <circle cx="24" cy="62" r="4" fill="#fbbf24" />
-          <circle cx="156" cy="22" r="4" fill="#fbbf24" />
-          <circle cx="52" cy="16" r="3" fill="#fff" />
-          <circle cx="122" cy="72" r="3" fill="#fff" />
-        </svg>
-      );
-    case 'dummie_pose':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <circle cx="90" cy="18" r="7" fill="none" stroke="#fbbf24" strokeWidth="1.6" />
-          <line x1="90" y1="25" x2="90" y2="48" stroke="#38bdf8" strokeWidth="2" />
-          <line x1="90" y1="30" x2="66" y2="42" stroke="#38bdf8" strokeWidth="2" />
-          <line x1="90" y1="30" x2="118" y2="26" stroke="#38bdf8" strokeWidth="2" />
-          <line x1="90" y1="48" x2="72" y2="74" stroke="#38bdf8" strokeWidth="2" />
-          <line x1="90" y1="48" x2="114" y2="70" stroke="#38bdf8" strokeWidth="2" />
-          <circle cx="90" cy="30" r="2.5" fill="#fbbf24" />
-          <circle cx="90" cy="48" r="2.5" fill="#fbbf24" />
-        </svg>
-      );
-    case 'ai_gen':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="20" y="20" width="44" height="44" rx="4" fill="#1e293b" stroke="#475569" />
-          <path d="M 74 42 L 102 42" stroke="#fbbf24" strokeWidth="2" />
-          <polygon points="104,42 97,38 97,46" fill="#fbbf24" />
-          <rect x="114" y="20" width="44" height="44" rx="4" fill="#1e293b" stroke="#a855f7" strokeWidth="1.6" />
-          <rect x="126" y="32" width="20" height="20" fill="#fbbf24" opacity="0.85" />
-          <text x="20" y="76" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            Paleta + Contexto ➔ Nueva Capa
-          </text>
-        </svg>
-      );
-    case 'workspace_ui':
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <rect x="10" y="10" width="24" height="66" rx="2" fill="#1e293b" stroke="#fbbf24" />
-          <rect x="38" y="10" width="96" height="44" rx="2" fill="#0b101b" stroke="#334155" />
-          <rect x="138" y="10" width="32" height="66" rx="2" fill="#1e293b" stroke="#38bdf8" />
-          <rect x="38" y="58" width="96" height="18" rx="2" fill="#172033" stroke="#475569" />
-          <text x="64" y="35" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            UI Modular
-          </text>
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 180 86" className="w-full h-24 rounded-lg bg-[#0d101b] border border-slate-700/70">
-          <defs>
-            <pattern id="pixGrid" width="10" height="10" patternUnits="userSpaceOnUse">
-              <path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(148,163,184,0.14)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="180" height="86" fill="url(#pixGrid)" />
-          <rect x="50" y="30" width="10" height="10" fill="#fbbf24" />
-          <rect x="60" y="40" width="10" height="10" fill="#fbbf24" />
-          <rect x="70" y="40" width="10" height="10" fill="#fbbf24" />
-          <rect x="80" y="30" width="10" height="10" fill="#fbbf24" />
-          <rect x="90" y="20" width="10" height="10" fill="#38bdf8" />
-          <text x="12" y="76" fill="#94a3b8" fontSize="8" fontFamily="monospace">
-            Pixel-Perfect · Cuadrícula 1:1
-          </text>
-        </svg>
-      );
-  }
+interface UploadedHelpClip {
+  url: string;
+  isVideo: boolean;
+  name: string;
+}
+
+const HelpVisualPlayer: React.FC<{
+  item: HelpCatalogItem;
+  uploadedClip?: UploadedHelpClip;
+  onAttachClip: (itemId: string, file: File) => void;
+  onRemoveClip: (itemId: string) => void;
+}> = ({ item, uploadedClip, onAttachClip, onRemoveClip }) => {
+  const [playing, setPlaying] = useState<boolean>(true);
+  const [progress, setProgress] = useState<number>(0);
+  const [chapterIdx, setChapterIdx] = useState<number>(0);
+  const [showClip, setShowClip] = useState<boolean>(true);
+  const clipInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset chapter & playback when switching help item
+  useEffect(() => {
+    setChapterIdx(0);
+    setProgress(0);
+    setPlaying(true);
+    setShowClip(true);
+  }, [item.id]);
+
+  // Smooth RAF animation loop (cycle = 3.4s)
+  useEffect(() => {
+    if (!playing || (uploadedClip && showClip)) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(80, now - lastTs);
+      lastTs = now;
+      setProgress((prev) => (prev + dt / 3400) % 1);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing, uploadedClip, showClip]);
+
+  const chapters = item.chapters || [];
+  const activeChapter = chapters[chapterIdx] || chapters[0] || null;
+  const chapterId = activeChapter?.id || '';
+  const p = progress; // 0..1
+  const wave = Math.sin(p * Math.PI * 2);
+
+  const renderAnimatedSvg = (demoType: HelpDemoType) => {
+    switch (demoType) {
+      case 'lasso': {
+        // Phase 0..0.55: trace lasso arc around sprite arm; 0.55..0.72: close loop; 0.72..1: lift/shift arm cleanly
+        const drawFrac = Math.min(1, p / 0.58);
+        const closed = p >= 0.56;
+        const lift = p > 0.68 ? Math.sin(((p - 0.68) / 0.32) * Math.PI) * 9 : 0;
+        const dashOffset = -(p * 60);
+        // Perimeter path points around extended right arm
+        const totalLen = 148;
+        const visibleDash = `${Math.max(4, drawFrac * totalLen)} ${totalLen}`;
+        const cursorAngles = p * Math.PI * 2;
+        const cx = 136 + Math.cos(cursorAngles) * 26;
+        const cy = 44 + Math.sin(cursorAngles) * 18;
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <defs>
+              <pattern id="lassoGrid" width="12" height="12" patternUnits="userSpaceOnUse">
+                <path d="M 12 0 L 0 0 0 12" fill="none" stroke="rgba(148,163,184,0.1)" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <rect width="240" height="112" fill="url(#lassoGrid)" />
+            {/* Static sprite torso & head (stays untouched) */}
+            <g opacity={0.92}>
+              <rect x="64" y="18" width="22" height="20" rx="4" fill="#fbbf24" />
+              <rect x="60" y="40" width="30" height="34" rx="4" fill="#22c55e" />
+              <rect x="62" y="76" width="11" height="20" rx="2" fill="#3b82f6" />
+              <rect x="77" y="76" width="11" height="20" rx="2" fill="#3b82f6" />
+              <rect x="44" y="42" width="14" height="18" rx="3" fill="#ef4444" />
+            </g>
+            {/* Isolated Arm that moves cleanly once selected */}
+            <g transform={`translate(${lift} ${-lift * 0.55})`}>
+              <rect x="94" y="38" width="32" height="14" rx="4" fill="#ef4444" stroke={closed ? '#38bdf8' : 'none'} strokeWidth="1.2" />
+              <rect x="124" y="35" width="14" height="14" rx="4" fill="#fca5a5" />
+            </g>
+            {/* Lasso freehand loop */}
+            {!closed ? (
+              <ellipse
+                cx="116"
+                cy="44"
+                rx="32"
+                ry="21"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="2"
+                strokeDasharray={visibleDash}
+                strokeLinecap="round"
+              />
+            ) : (
+              <ellipse
+                cx={116 + lift}
+                cy={44 - lift * 0.55}
+                rx="32"
+                ry="21"
+                fill="rgba(56,189,248,0.14)"
+                stroke="#38bdf8"
+                strokeWidth="1.8"
+                strokeDasharray="5 3"
+                strokeDashoffset={dashOffset}
+              />
+            )}
+            {/* Cursor indicator during trace */}
+            {!closed && (
+              <circle cx={Math.min(182, Math.max(84, cx - 20))} cy={cy} r="3.5" fill="#fbbf24" stroke="#0f172a" strokeWidth="1" />
+            )}
+            <text x="10" y="104" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              {closed ? '2. Selección cerrada: mueve/aisla solo el brazo' : '1. Dibuja rodeando la parte (Q)'}
+            </text>
+          </svg>
+        );
+      }
+
+      case 'layers_blend': {
+        if (chapterId === 'masks') {
+          const revealW = 24 + (Math.sin(p * Math.PI * 2) * 0.5 + 0.5) * 32;
+          return (
+            <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+              <rect x="18" y="16" width="112" height="28" rx="4" fill="#172033" stroke="#38bdf8" strokeWidth="1.5" />
+              <rect x="26" y="22" width="16" height="16" rx="2" fill="#fbbf24" />
+              <rect x="48" y="22" width="16" height="16" rx="2" fill="#0f172a" stroke="#fff" strokeWidth="1.2" />
+              <rect x="48" y="22" width="8" height="16" rx="1" fill="#f8fafc" />
+              <text x="72" y="33" fill="#e2e8f0" fontSize="8.5" fontFamily="monospace">Máscara</text>
+              {/* Result preview showing non-destructive mask reveal */}
+              <rect x="148" y="16" width="74" height="66" rx="4" fill="#0f172a" stroke="#334155" />
+              <rect x="157" y="26" width={revealW} height="44" rx="3" fill="#fbbf24" opacity="0.88" />
+              <rect x="157" y="26" width="56" height="44" rx="3" fill="none" stroke="#475569" strokeDasharray="3 2" />
+              <text x="18" y="102" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+                Blanco = Muestra · Negro = Oculta sin borrar
+              </text>
+            </svg>
+          );
+        }
+
+        if (chapterId === 'anim') {
+          const activeF = Math.floor(p * 4) % 4;
+          return (
+            <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+              <rect x="16" y="14" width="208" height="20" rx="3" fill="#1e293b" stroke="#334155" />
+              <circle cx="28" cy="24" r="4" fill="#38bdf8" />
+              <text x="38" y="27" fill="#bae6fd" fontSize="8.5" fontFamily="monospace">Capa Global (Fondo en todos)</text>
+              <rect x="16" y="38" width="208" height="22" rx="3" fill="#172033" stroke="#fbbf24" />
+              <text x="24" y="52" fill="#fde68a" fontSize="8.5" fontFamily="monospace">Capa Pose (Cambia por frame)</text>
+              {[0, 1, 2, 3].map((idx) => (
+                <g key={idx}>
+                  <rect
+                    x={22 + idx * 50}
+                    y="68"
+                    width="42"
+                    height="24"
+                    rx="3"
+                    fill={activeF === idx ? 'rgba(251,191,36,0.2)' : '#111726'}
+                    stroke={activeF === idx ? '#fbbf24' : '#334155'}
+                    strokeWidth={activeF === idx ? '1.6' : '1'}
+                  />
+                  <text x={34 + idx * 50} y="83" fill={activeF === idx ? '#fbbf24' : '#94a3b8'} fontSize="8.5" fontFamily="monospace">
+                    F{idx + 1}
+                  </text>
+                </g>
+              ))}
+              <text x="16" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+                Sincronización por frame + capas globales
+              </text>
+            </svg>
+          );
+        }
+
+        // Default Chapter 0: Grupos
+        const pulse = Math.round(65 + (Math.sin(p * Math.PI * 2) * 0.5 + 0.5) * 35);
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <rect x="20" y="12" width="200" height="20" rx="3" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.4" />
+            <text x="30" y="25" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">📁 Carpeta Personaje ({pulse}%)</text>
+            <rect x="34" y="36" width="186" height="17" rx="3" fill="#172033" stroke="#38bdf8" opacity={pulse / 100} />
+            <text x="44" y="48" fill="#bae6fd" fontSize="8" fontFamily="monospace">└ Lineart</text>
+            <rect x="34" y="56" width="186" height="17" rx="3" fill="#172033" stroke="#22c55e" opacity={pulse / 100} />
+            <text x="44" y="68" fill="#86efac" fontSize="8" fontFamily="monospace">└ Sombras (Multiplicar)</text>
+            <rect x="34" y="76" width="186" height="17" rx="3" fill="#172033" stroke="#a855f7" opacity={pulse / 100} />
+            <text x="44" y="88" fill="#e9d5ff" fontSize="8" fontFamily="monospace">└ Color Base</text>
+            <text x="20" y="106" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Arrastra capas dentro de carpetas para editar en grupo
+            </text>
+          </svg>
+        );
+      }
+
+      case 'symmetry': {
+        const dx = Math.round(wave * 14);
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <line x1="120" y1="8" x2="120" y2="96" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="4 3" />
+            <rect x={68 + dx} y="30" width="12" height="12" fill="#fbbf24" rx="1" />
+            <rect x={78 + dx} y="42" width="12" height="12" fill="#fbbf24" rx="1" />
+            <rect x={160 - dx} y="30" width="12" height="12" fill="#38bdf8" rx="1" />
+            <rect x={150 - dx} y="42" width="12" height="12" fill="#38bdf8" rx="1" />
+            <text x="12" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Eje espejo + Réplica instantánea en vivo
+            </text>
+          </svg>
+        );
+      }
+
+      case 'transform_rotate': {
+        const deg = Math.round(wave * 24);
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <g transform={`translate(120 52) rotate(${deg})`}>
+              <rect x="-32" y="-22" width="64" height="44" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" strokeWidth="1.6" />
+              <rect x="-35" y="-25" width="6" height="6" fill="#fff" stroke="#0284c7" />
+              <rect x="29" y="-25" width="6" height="6" fill="#fff" stroke="#0284c7" />
+              <rect x="-35" y="19" width="6" height="6" fill="#fff" stroke="#0284c7" />
+              <rect x="29" y="19" width="6" height="6" fill="#fff" stroke="#0284c7" />
+              <circle cx="0" cy="0" r="4" fill="none" stroke="#fbbf24" strokeWidth="1.5" />
+            </g>
+            <text x="12" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Arrastra fuera de esquina para rotar ({deg}°) · Shift 15°
+            </text>
+          </svg>
+        );
+      }
+
+      case 'hitbox_combat': {
+        const reach = Math.round((Math.sin(p * Math.PI * 2) * 0.5 + 0.5) * 18);
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <rect x="48" y="22" width="38" height="62" fill="rgba(34,197,94,0.22)" stroke="#22c55e" strokeWidth="1.6" />
+            <rect x={80} y="34" width={42 + reach} height="22" fill="rgba(239,68,68,0.28)" stroke="#ef4444" strokeWidth="1.6" />
+            <rect x="148" y="24" width="38" height="60" fill="rgba(56,189,248,0.18)" stroke="#38bdf8" strokeDasharray="3 2" />
+            {reach > 12 && (
+              <text x="132" y="24" fill="#fbbf24" fontSize="10" fontWeight="bold" fontFamily="monospace">
+                HIT!
+              </text>
+            )}
+            <text x="12" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Hurtbox (Verde) · Hitbox ataque (Rojo) · Dummy P2
+            </text>
+          </svg>
+        );
+      }
+
+      case 'timeline_anim': {
+        const curIdx = Math.floor(p * 4) % 4;
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <rect x="16" y="12" width="76" height="14" rx="2" fill="#0ea5e9" opacity="0.28" stroke="#38bdf8" />
+            <text x="22" y="22" fill="#bae6fd" fontSize="8" fontFamily="monospace">Grupo: Ataque</text>
+            {[0, 1, 2, 3].map((i) => (
+              <g key={i}>
+                <rect
+                  x={16 + i * 52}
+                  y="32"
+                  width="44"
+                  height="52"
+                  rx="4"
+                  fill={curIdx === i ? 'rgba(251,191,36,0.16)' : '#1e293b'}
+                  stroke={curIdx === i ? '#fbbf24' : '#475569'}
+                  strokeWidth={curIdx === i ? '1.8' : '1'}
+                />
+                <circle cx={38 + i * 52} cy={56 - (i === 1 ? 6 : i === 2 ? 10 : 0)} r="6" fill={curIdx === i ? '#fbbf24' : '#64748b'} />
+                <text x={24 + i * 52} y="78" fill="#cbd5e1" fontSize="7.5" fontFamily="monospace">0.08s</text>
+              </g>
+            ))}
+            <text x="16" y="104" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Reproducción temporal · Frame {curIdx + 1}/4
+            </text>
+          </svg>
+        );
+      }
+
+      case 'references_board':
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <rect x="18" y="16" width="52" height="36" rx="3" fill="#1e293b" stroke="#64748b" />
+            <rect x={84 + wave * 6} y="22" width="58" height="42" rx="3" fill="#1e293b" stroke="#fbbf24" strokeWidth="1.6" />
+            <rect x="160" y="14" width="46" height="32" rx="3" fill="#1e293b" stroke="#38bdf8" />
+            <rect x="172" y="60" width="56" height="34" rx="2" fill="#090d16" stroke="#475569" />
+            <rect x={186 + wave * 4} y="68" width="22" height="14" fill="none" stroke="#fbbf24" strokeWidth="1" />
+            <text x="14" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Mesa Infinita: Zoom, Rotación y Minimapa
+            </text>
+          </svg>
+        );
+
+      case 'eyedropper_loupe':
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <circle cx={80 + wave * 8} cy="50" r="28" fill="#1e293b" stroke="#fbbf24" strokeWidth="2" />
+            <rect x={74 + wave * 8} y="44" width="12" height="12" fill="#f43f5e" stroke="#fff" strokeWidth="1.2" />
+            <rect x="132" y="24" width="84" height="18" rx="3" fill="#f43f5e" />
+            <rect x="132" y="48" width="38" height="16" rx="2" fill="#fb7185" />
+            <rect x="178" y="48" width="38" height="16" rx="2" fill="#9f1239" />
+            <text x="14" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Cuentagotas Pro: Lupa exacta + tonos de sombra
+            </text>
+          </svg>
+        );
+
+      case 'vector_curve':
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <path d={`M 32 76 C ${68 + wave * 12} 18, 162 ${84 - wave * 12}, 208 28`} fill="none" stroke="#38bdf8" strokeWidth="2.5" />
+            <line x1="32" y1="76" x2={68 + wave * 12} y2="18" stroke="#94a3b8" strokeDasharray="2 2" />
+            <line x1="208" y1="28" x2="162" y2={84 - wave * 12} stroke="#94a3b8" strokeDasharray="2 2" />
+            <circle cx="32" cy="76" r="4.5" fill="#fbbf24" />
+            <circle cx="208" cy="28" r="4.5" fill="#fbbf24" />
+            <circle cx={68 + wave * 12} cy="18" r="3.5" fill="#fff" />
+            <circle cx="162" cy={84 - wave * 12} r="3.5" fill="#fff" />
+            <text x="14" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Nodos Bézier editables antes de rasterizar a píxeles
+            </text>
+          </svg>
+        );
+
+      case 'workspace_ui':
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <rect x="14" y="14" width="32" height="74" rx="3" fill="#1e293b" stroke="#fbbf24" />
+            <rect x="52" y="14" width="122" height="52" rx="3" fill="#0b101b" stroke="#334155" />
+            <rect x="180" y="14" width="46" height="74" rx="3" fill="#1e293b" stroke="#38bdf8" />
+            <rect x="52" y="70" width="122" height="18" rx="3" fill="#172033" stroke="#475569" />
+            <text x="14" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Acopla, flota o maximiza paneles libremente
+            </text>
+          </svg>
+        );
+
+      default: {
+        const step = Math.floor(p * 5);
+        return (
+          <svg viewBox="0 0 240 112" className="w-full h-36 rounded-lg bg-[#0b0e18] border border-slate-700/80">
+            <defs>
+              <pattern id="pixGrid" width="12" height="12" patternUnits="userSpaceOnUse">
+                <path d="M 12 0 L 0 0 0 12" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <rect width="240" height="112" fill="url(#pixGrid)" />
+            <rect x="60" y="36" width="12" height="12" fill="#fbbf24" />
+            {step >= 1 && <rect x="72" y="48" width="12" height="12" fill="#fbbf24" />}
+            {step >= 2 && <rect x="84" y="48" width="12" height="12" fill="#fbbf24" />}
+            {step >= 3 && <rect x="96" y="36" width="12" height="12" fill="#fbbf24" />}
+            {step >= 4 && <rect x="108" y="24" width="12" height="12" fill="#38bdf8" />}
+            <text x="14" y="105" fill="#cbd5e1" fontSize="8.5" fontFamily="monospace">
+              Pixel-Perfect · Cuadrícula 1:1 sin bordes dobles
+            </text>
+          </svg>
+        );
+      }
+    }
+  };
+
+  return (
+    <div className="rounded-xl bg-[#0e121f] border border-[#25304c] p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+          Demo Visual Interactiva
+        </span>
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={clipInputRef}
+            type="file"
+            accept="image/gif,image/webp,video/mp4,video/webm,.gif,.webp,.mp4,.webm"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) {
+                onAttachClip(item.id, f);
+                setShowClip(true);
+              }
+            }}
+            className="sr-only"
+          />
+          {uploadedClip && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowClip((v) => !v)}
+                className="px-2 py-0.5 rounded border border-sky-500/40 bg-sky-500/15 text-[10px] font-semibold text-sky-200 cursor-pointer"
+              >
+                {showClip ? 'Ver Demo Vectorial' : 'Ver Clip Cargado'}
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemoveClip(item.id)}
+                className="p-1 rounded border border-rose-500/35 text-rose-300 hover:bg-rose-500/15 cursor-pointer"
+                title="Quitar clip tutorial"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => clipInputRef.current?.click()}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-[10px] font-semibold text-slate-200 cursor-pointer"
+            title="Cargar un clip ligero GIF, WebP, MP4 o WebM para esta herramienta"
+          >
+            <Upload className="w-3 h-3 text-amber-400" />
+            <span>{uploadedClip ? 'Cambiar Clip' : 'Cargar GIF / Video'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Interactive Chapters (for multi-concept panels like Layers & Modes) */}
+      {chapters.length > 0 && !(uploadedClip && showClip) && (
+        <div className="space-y-1">
+          <div className="grid grid-cols-3 gap-1">
+            {chapters.map((ch, idx) => {
+              const active = idx === chapterIdx;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    setChapterIdx(idx);
+                    setProgress(0);
+                    setPlaying(true);
+                  }}
+                  className={`py-1 px-2 rounded border text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-400 text-slate-950 border-amber-400 font-bold'
+                      : 'bg-[#151a2a] text-slate-300 border-[#28324e] hover:text-white'
+                  }`}
+                >
+                  {ch.title}
+                </button>
+              );
+            })}
+          </div>
+          {activeChapter && (
+            <p className="text-[11px] text-slate-300 leading-snug px-0.5">
+              {activeChapter.caption}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Visual Player Viewport */}
+      {uploadedClip && showClip ? (
+        <div className="rounded-lg bg-black/50 border border-slate-700 overflow-hidden flex flex-col items-center">
+          {uploadedClip.isVideo ? (
+            <video
+              src={uploadedClip.url}
+              autoPlay
+              loop
+              muted
+              playsInline
+              controls
+              className="w-full max-h-44 object-contain"
+            />
+          ) : (
+            <img
+              src={uploadedClip.url}
+              alt={uploadedClip.name}
+              className="w-full max-h-44 object-contain"
+            />
+          )}
+          <div className="w-full px-2.5 py-1 bg-[#111524] border-t border-slate-800 text-[10px] font-mono text-slate-400 truncate">
+            Clip tutorial: {uploadedClip.name}
+          </div>
+        </div>
+      ) : (
+        <>
+          {renderAnimatedSvg(item.demoType)}
+          <div className="flex items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setPlaying((v) => !v)}
+              className="px-2 py-1 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-amber-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              {playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span>{playing ? 'Pausar' : 'Reproducir'}</span>
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(progress * 100)}
+              onChange={(e) => {
+                setPlaying(false);
+                setProgress(Number(e.target.value) / 100);
+              }}
+              className="flex-1 accent-amber-400 cursor-pointer"
+              aria-label="Progreso de demostración"
+            />
+            <span className="text-[10px] font-mono text-slate-400 tabular-nums w-8 text-right">
+              {Math.round(progress * 100)}%
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
 };
 
 export const ToolGuideModal: React.FC<ToolGuideModalProps> = ({
@@ -241,7 +553,54 @@ export const ToolGuideModal: React.FC<ToolGuideModalProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<'Todas' | HelpCategory>('Todas');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedId, setSelectedId] = useState<string>(HELP_CATALOG_ITEMS[0]?.id || 'tool.pencil');
+  const [uploadedClips, setUploadedClips] = useState<Record<string, UploadedHelpClip>>({});
   const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const uploadedClipsRef = useRef<Record<string, UploadedHelpClip>>({});
+  uploadedClipsRef.current = uploadedClips;
+
+  useEffect(() => {
+    return () => {
+      Object.values(uploadedClipsRef.current).forEach((clip) => {
+        try {
+          URL.revokeObjectURL(clip.url);
+        } catch {
+          // ignore
+        }
+      });
+    };
+  }, []);
+
+  const handleAttachClip = (itemId: string, file: File) => {
+    const url = URL.createObjectURL(file);
+    const isVideo = file.type.startsWith('video/') || /\.(mp4|webm)$/i.test(file.name);
+    setUploadedClips((prev) => {
+      const old = prev[itemId];
+      if (old) {
+        try {
+          URL.revokeObjectURL(old.url);
+        } catch {
+          // ignore
+        }
+      }
+      return { ...prev, [itemId]: { url, isVideo, name: file.name } };
+    });
+  };
+
+  const handleRemoveClip = (itemId: string) => {
+    setUploadedClips((prev) => {
+      const old = prev[itemId];
+      if (old) {
+        try {
+          URL.revokeObjectURL(old.url);
+        } catch {
+          // ignore
+        }
+      }
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (isOpen && initialFocusHelpId) {
@@ -513,8 +872,13 @@ export const ToolGuideModal: React.FC<ToolGuideModalProps> = ({
                   </div>
                 )}
 
-                {/* Visual Diagram */}
-                <HelpVisualDiagram demoType={selectedItem.demoType} />
+                {/* Visual Interactive Demo Player */}
+                <HelpVisualPlayer
+                  item={selectedItem}
+                  uploadedClip={uploadedClips[selectedItem.id]}
+                  onAttachClip={handleAttachClip}
+                  onRemoveClip={handleRemoveClip}
+                />
 
                 {/* Description */}
                 <div className="p-3 rounded-lg bg-[#161a28] border border-[#242c42] space-y-1.5">

@@ -15,6 +15,7 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBinding[] = [
   { id: 'cmd.export_modal', label: 'Exportación Avanzada / Sprite Sheet', category: 'General', location: 'Archivo > Exportar', primary: 'Ctrl+Shift+E' },
   { id: 'cmd.pure_ref_toggle', label: 'Activar / Desactivar Modo PureRef (Referencias en Cámara)', category: 'General', location: 'Referencias > Modo PureRef', primary: 'Ctrl+Alt+R' },
   { id: 'cmd.center_references', label: 'Centrar Todas las Referencias en Pantalla', category: 'General', location: 'Referencias > Centrar Todas', primary: 'Ctrl+Alt+0' },
+  { id: 'cmd.open_dummie_panel', label: 'Abrir Panel Dummie 2.5D & Poses', category: 'General', location: 'Referencias / Ventana > Dummie 2.5D', primary: 'Ctrl+Alt+D' },
 
   // Edición
   { id: 'edit.undo', label: 'Deshacer', category: 'Edición', location: 'Edición > Deshacer', primary: 'Ctrl+Z' },
@@ -94,10 +95,6 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBinding[] = [
   { id: 'tool.rectangle', label: 'Forma: Rectángulo', category: 'Vectores', location: 'Barra Herramientas > Forma', primary: 'U' },
   { id: 'tool.circle', label: 'Forma: Elipse / Círculo', category: 'Vectores', location: 'Barra Herramientas > Forma', primary: 'C' },
   { id: 'vector.pixel_preview_toggle', label: 'Alternar Vista Pixel-Perfect Simultánea', category: 'Vectores', location: 'Inspector Vectorial > Vista Pixel-Perfect', primary: 'Shift+P' },
-
-  // IA
-  { id: 'ai.open_panel', label: 'Abrir Panel IA Contextual', category: 'IA', location: 'Paneles > IA Contextual', primary: 'Ctrl+Alt+A' },
-  { id: 'ai.dummie_apply', label: 'Aplicar Pose Dummie 2D al Sprite', category: 'IA', location: 'Referencias > Dummie', primary: 'Ctrl+Alt+D' },
 
   // Fighting Game
   { id: 'tool.hitbox', label: 'Herramienta Hitbox / Hurtbox', category: 'Fighting Game', location: 'Barra Herramientas', primary: 'K' },

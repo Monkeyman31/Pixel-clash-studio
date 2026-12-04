@@ -40,6 +40,7 @@ import {
   Globe,
   Scan,
   Maximize,
+  HelpCircle,
 } from 'lucide-react';
 import {
   Frame,
@@ -140,6 +141,7 @@ export interface PhotoshopLayersPanelProps {
   thumbSizeMode?: 'sm' | 'md' | 'lg';
   onChangeThumbSizeMode?: (s: 'sm' | 'md' | 'lg') => void;
   performanceMode?: 'quality' | 'balanced' | 'performance';
+  onOpenVisualHelp?: (helpId: string) => void;
 }
 
 const BLEND_MODE_OPTIONS: { value: LayerBlendMode; label: string; group?: string }[] = [
@@ -535,6 +537,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   onDuplicateLayerToSelectedFrames,
   onDuplicateGroupToAllFrames,
   performanceMode = 'balanced',
+  onOpenVisualHelp,
 }) => {
   currentThumbPerfMode = performanceMode;
   const [searchQuery, setSearchQuery] = useState('');
@@ -1096,6 +1099,22 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
               </option>
             ))}
           </select>
+
+          {onOpenVisualHelp && (
+            <button
+              type="button"
+              onClick={() => onOpenVisualHelp('panel.layers')}
+              title="Ver guía visual de Capas (Grupos, Máscaras y Animaciones)"
+              className="p-1 rounded border hover:opacity-90 shrink-0 cursor-pointer"
+              style={{
+                backgroundColor: 'var(--studio-bg-elevated)',
+                borderColor: 'var(--studio-border)',
+                color: 'var(--studio-accent)',
+              }}
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <div className="shrink-0 w-[144px]">
             <StudioSlider
@@ -2285,7 +2304,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
             <ImageIcon className="w-3.5 h-3.5" />
           </button>
 
-          {/* 6. Menú de tipos especiales (Vacía, Texto, Vector, IA, Animación, Inteligente, Temp) */}
+          {/* 6. Menú de tipos especiales (Vacía, Texto, Vector, Animación, Inteligente, Temp) */}
           <div className="relative" data-ps-bottom-popover>
             <button
               type="button"
@@ -2297,7 +2316,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
                 });
                 setShowSpecialLayerMenu((v) => !v);
               }}
-              title="Crear capa especial (Vacía, Texto, Vector, IA, Animación, Inteligente)"
+              title="Crear capa especial (Vacía, Texto, Vector, Animación, Inteligente)"
               className="p-1.5 rounded hover:brightness-125 transition-colors"
               style={{ color: 'var(--studio-text-muted)' }}
             >
@@ -2325,7 +2344,6 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
                       'text',
                       'vector',
                       'smart',
-                      'ai',
                       'animation',
                       'temp',
                     ] as LayerType[]

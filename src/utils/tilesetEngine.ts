@@ -15,6 +15,8 @@ export interface TileCategoryMeta {
 
 export const TILE_CATEGORIES: TileCategoryMeta[] = [
   { id: 'suelo', label: 'Suelo', accent: '#64748b', baseColors: ['#cbd5e1', '#64748b', '#475569', '#1e293b'] },
+  { id: 'pared', label: 'Pared', accent: '#94a3b8', baseColors: ['#cbd5e1', '#475569', '#334155', '#0f172a'] },
+  { id: 'escalera', label: 'Escalera', accent: '#f59e0b', baseColors: ['#fde68a', '#d97706', '#92400e', '#451a03'] },
   { id: 'cesped', label: 'Césped', accent: '#22c55e', baseColors: ['#86efac', '#22c55e', '#15803d', '#14532d'] },
   { id: 'tierra', label: 'Tierra', accent: '#a16207', baseColors: ['#d97706', '#92400e', '#78350f', '#451a03'] },
   { id: 'roca', label: 'Roca', accent: '#94a3b8', baseColors: ['#e2e8f0', '#94a3b8', '#475569', '#0f172a'] },
@@ -23,6 +25,9 @@ export const TILE_CATEGORIES: TileCategoryMeta[] = [
   { id: 'lava', label: 'Lava', accent: '#f97316', baseColors: ['#fef08a', '#f97316', '#dc2626', '#7f1d1d'] },
   { id: 'cielo', label: 'Cielo', accent: '#38bdf8', baseColors: ['#e0f2fe', '#7dd3fc', '#38bdf8', '#0369a1'] },
   { id: 'nubes', label: 'Nubes', accent: '#f1f5f9', baseColors: ['#ffffff', '#e2e8f0', '#cbd5e1', '#94a3b8'] },
+  { id: 'vegetacion', label: 'Vegetación', accent: '#10b981', baseColors: ['#6ee7b7', '#10b981', '#047857', '#064e3b'] },
+  { id: 'interior', label: 'Interior', accent: '#c084fc', baseColors: ['#e9d5ff', '#7e22ce', '#581c87', '#2e1065'] },
+  { id: 'exterior', label: 'Exterior', accent: '#14b8a6', baseColors: ['#99f6e4', '#0d9488', '#115e59', '#042f2e'] },
   { id: 'edificios', label: 'Edificios', accent: '#6366f1', baseColors: ['#a5b4fc', '#4f46e5', '#312e81', '#1e1b4b'] },
   { id: 'decoracion', label: 'Decoración', accent: '#f43f5e', baseColors: ['#fda4af', '#f43f5e', '#9f1239', '#4c0519'] },
 ];
@@ -35,7 +40,7 @@ export const DEFAULT_TILE_TOOL_CONFIG: TileToolConfig = {
   autoRepeat: false,
   tileSize: 16,
   activeTilesetId: 'ts-stage-arcade',
-  activeTileId: 'tile-cesped-0',
+  activeTileId: 'tile-cesped-3',
 };
 
 /**
@@ -78,7 +83,6 @@ export function generateCategoryTilePixels(
       }
 
       if (category === 'decoracion') {
-        // Stylized lantern / crystal pillar ornament with transparent corners
         const cx = Math.floor(sz / 2);
         const dx = Math.abs(x - cx);
         if (dx <= Math.max(1, Math.floor(sz * 0.28)) && y >= 1 && y < sz - 1) {
@@ -97,6 +101,33 @@ export function generateCategoryTilePixels(
         continue;
       }
 
+      if (category === 'escalera') {
+        const stepSize = Math.max(2, Math.floor(sz / 4));
+        const sy = y % stepSize;
+        if (x === 0 || x === sz - 1) {
+          grid[y][x] = deep;
+        } else if (sy === 0) {
+          grid[y][x] = hi;
+        } else if (sy === stepSize - 1) {
+          grid[y][x] = deep;
+        } else {
+          grid[y][x] = base;
+        }
+        continue;
+      }
+
+      if (category === 'vegetacion') {
+        const nx = (x + 0.5) / sz - 0.5;
+        const ny = (y + 0.5) / sz - 0.5;
+        const dist = Math.hypot(nx, ny);
+        if (dist > 0.56 && mask === 15) {
+          grid[y][x] = null;
+          continue;
+        }
+        grid[y][x] = ny < -0.1 ? (h < 10 ? hi : base) : h < 6 ? deep : sh;
+        continue;
+      }
+
       if (category === 'edificios') {
         const winW = Math.max(2, Math.floor(sz / 4));
         const inWinX = x % Math.max(4, Math.floor(sz / 2)) >= 1 && x % Math.max(4, Math.floor(sz / 2)) < winW + 1;
@@ -109,9 +140,9 @@ export function generateCategoryTilePixels(
         continue;
       }
 
-      // Terrain & liquid base texture
+      // Terrain, walls, interior, exterior & liquid base texture
       let color = base;
-      if (category === 'suelo' || category === 'roca') {
+      if (category === 'suelo' || category === 'roca' || category === 'pared' || category === 'exterior') {
         const brickH = Math.max(4, Math.floor(sz / 2));
         const brickW = Math.max(4, Math.floor(sz / 2));
         const row = Math.floor(y / brickH);
@@ -120,6 +151,10 @@ export function generateCategoryTilePixels(
         if (bx === 0 || by === 0) color = deep;
         else if (by === 1) color = hi;
         else color = h < 5 ? sh : base;
+      } else if (category === 'interior') {
+        const plankW = Math.max(4, Math.floor(sz / 2));
+        const px = x % plankW;
+        color = px === 0 || y === 0 ? deep : px === 1 ? hi : h < 4 ? sh : base;
       } else if (category === 'cesped') {
         color = h < 4 ? hi : h > 25 ? sh : base;
       } else if (category === 'tierra' || category === 'arena') {
@@ -140,6 +175,10 @@ export function generateCategoryTilePixels(
         color = x === sz - 1 ? deep : sh;
       }
 
+      // Outer exposed corner bevels
+      if (!hasN && !hasW && x < edge && y < edge) color = deep;
+      if (!hasN && !hasE && x >= sz - edge && y < edge) color = deep;
+
       // Optional turf rim on exposed top for ground/grass
       if (category === 'cesped' && !hasN && y < Math.max(2, Math.round(sz * 0.24))) {
         color = y === 0 ? '#bbf7d0' : y === Math.round(sz * 0.24) - 1 ? deep : hi;
@@ -156,12 +195,14 @@ export function createDefaultTilesetLibrary(tileSize: number = 16): TilesetColle
   const sz = Math.max(8, Math.min(64, tileSize));
   const groups: TileGroup[] = [
     { id: 'grp-terrain', name: 'Terrenos y Suelo', color: '#22c55e' },
-    { id: 'grp-elements', name: 'Agua, Lava y Cielo', color: '#38bdf8' },
-    { id: 'grp-urban', name: 'Estructuras y Decoración', color: '#f43f5e' },
+    { id: 'grp-architecture', name: 'Paredes, Escaleras y Edificios', color: '#818cf8' },
+    { id: 'grp-elements', name: 'Agua, Lava, Cielo y Vegetación', color: '#38bdf8' },
   ];
 
   const categoryToGroup: Record<TileCategoryId, string> = {
     suelo: 'grp-terrain',
+    pared: 'grp-architecture',
+    escalera: 'grp-architecture',
     cesped: 'grp-terrain',
     tierra: 'grp-terrain',
     roca: 'grp-terrain',
@@ -170,8 +211,11 @@ export function createDefaultTilesetLibrary(tileSize: number = 16): TilesetColle
     lava: 'grp-elements',
     cielo: 'grp-elements',
     nubes: 'grp-elements',
-    edificios: 'grp-urban',
-    decoracion: 'grp-urban',
+    vegetacion: 'grp-elements',
+    interior: 'grp-architecture',
+    exterior: 'grp-architecture',
+    edificios: 'grp-architecture',
+    decoracion: 'grp-architecture',
   };
 
   const tiles: TileItem[] = TILE_CATEGORIES.map((cat, idx) => ({

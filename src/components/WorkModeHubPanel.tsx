@@ -36,6 +36,7 @@ import {
   TilesetWorkspaceConfig,
   ToolType,
 } from '../types';
+import type { RightPanelId } from '../constants/workspaceThemes';
 import {
   analyzeTilesetSeams,
   PARALLAX_SPEED_PRESETS,
@@ -80,7 +81,6 @@ interface WorkModeHubPanelProps {
   onCreateSuggestedLayers: (mode: ProjectWorkMode) => void;
   onApplyModeGuides: (mode: ProjectWorkMode) => void;
   onInsertTemplate: (templateId: string) => void;
-  onTriggerModeAi: (kind: 'stage' | 'hud' | 'fx', promptHint: string, categoryLabel: string) => void;
   // FX Studio shortcuts
   onOpenFxStudio: (tab?: 'generator' | 'lab' | 'library', recipe?: EditableFxRecipe | null) => void;
   lastGeneratedFxRecipe?: EditableFxRecipe | null;
@@ -96,6 +96,7 @@ interface WorkModeHubPanelProps {
   onAddStageRoleLayer?: (role: StageBuilderRole) => void;
   onSelectTool?: (tool: ToolType) => void;
   onFocusTilesetsPanel?: () => void;
+  onFocusPanel?: (id: RightPanelId) => void;
   // Fighter Mode Practice Dummy
   dummyOpponent?: DummyOpponent;
   onChangeDummyOpponent?: (next: DummyOpponent) => void;
@@ -127,7 +128,6 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
   onCreateSuggestedLayers,
   onApplyModeGuides,
   onInsertTemplate,
-  onTriggerModeAi,
   onOpenFxStudio,
   lastGeneratedFxRecipe,
   activeLayerFxRecipe,
@@ -140,6 +140,7 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
   onAddStageRoleLayer,
   onSelectTool,
   onFocusTilesetsPanel,
+  onFocusPanel,
   dummyOpponent,
   onChangeDummyOpponent,
 }) => {
@@ -409,6 +410,21 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
                 <span>Panel Tilesets</span>
               </button>
             </div>
+            {onFocusPanel && (
+              <button
+                type="button"
+                onClick={() => onFocusPanel('stage_builder')}
+                className="w-full h-8 px-2.5 rounded border text-[10px] font-bold flex items-center justify-center gap-1.5 hover:bg-emerald-500/20 transition-colors"
+                style={{
+                  borderColor: 'rgba(16,185,129,0.55)',
+                  backgroundColor: 'rgba(16,185,129,0.12)',
+                  color: '#6ee7b7',
+                }}
+              >
+                <Mountain className="w-3.5 h-3.5" />
+                <span>Abrir Stage Builder + Prop Builder 2.5D</span>
+              </button>
+            )}
           </div>
 
           {/* Parallax Controller */}
@@ -772,33 +788,27 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
               ))}
             </div>
           </div>
-
-          {/* Stage AI Biomes */}
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-80 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-emerald-400" />
-              <span>Generar Escenario con IA</span>
-            </span>
-            <div className="flex flex-wrap gap-1">
-              {modeDef.aiCategories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => onTriggerModeAi('stage', cat.promptHint, cat.label)}
-                  className="px-2 py-1 rounded border text-[9px] font-medium hover:border-emerald-400 transition-colors"
-                  style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg-elevated)' }}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
       {/* ===================== HUD / UI MODE CONTROLS ===================== */}
       {workMode === 'hud_ui' && (
         <div className="flex flex-col gap-3 pt-2 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+          {onFocusPanel && (
+            <button
+              type="button"
+              onClick={() => onFocusPanel('hud_studio')}
+              className="w-full h-8 px-2.5 rounded border text-[10px] font-bold flex items-center justify-center gap-1.5 hover:bg-amber-500/20 transition-colors"
+              style={{
+                borderColor: 'rgba(245,158,11,0.55)',
+                backgroundColor: 'rgba(245,158,11,0.12)',
+                color: '#fde68a',
+              }}
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              <span>Abrir Sistema de Estilos y HUD</span>
+            </button>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
               Plantillas HUD / UI ({modeDef.templates.length})
@@ -818,26 +828,6 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
               ))}
             </div>
           </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider opacity-80 flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-sky-400" />
-              <span>Generar Elemento UI con IA</span>
-            </span>
-            <div className="grid grid-cols-3 gap-1">
-              {modeDef.aiCategories.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => onTriggerModeAi('hud', cat.promptHint, cat.label)}
-                  className="py-1 px-1.5 rounded border text-[10px] font-medium hover:border-sky-400 transition-colors"
-                  style={{ borderColor: 'var(--studio-border)', backgroundColor: 'var(--studio-bg-elevated)' }}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
@@ -851,7 +841,7 @@ export const WorkModeHubPanel: React.FC<WorkModeHubPanelProps> = ({
             style={{ backgroundColor: '#f97316', color: '#090d16' }}
           >
             <Flame className="w-4 h-4" />
-            <span>Abrir Generador de Efectos (IA FX)</span>
+            <span>Abrir Generador FX</span>
           </button>
 
           <button

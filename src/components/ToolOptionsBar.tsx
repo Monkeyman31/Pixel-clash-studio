@@ -48,7 +48,6 @@ import {
   Shrink,
   Slash,
   SlidersHorizontal,
-  Sparkles,
   Spline,
   SplitSquareHorizontal,
   Square,
@@ -91,8 +90,6 @@ import {
   OptionsBarState,
   ParametricShapeObject,
   PencilBrushSubMode,
-  QuickAiBarOptions,
-  QuickAiStyleId,
   SelectionBooleanMode,
   SelectionSubTool,
   SelectionToolOptions,
@@ -221,13 +218,6 @@ export interface ToolOptionsBarProps {
   onConfirmFilterSession: () => void;
   onCancelFilterSession: () => void;
   onResetFilterSession: () => void;
-  // Active AI Quick Mode
-  aiBarActive: boolean;
-  onToggleAiBar: () => void;
-  quickAiOptions: QuickAiBarOptions;
-  onChangeQuickAiOptions: (next: QuickAiBarOptions) => void;
-  onGenerateQuickAi: () => void;
-  isGeneratingQuickAi?: boolean;
   // Visual Canvas Edit Tool (Editar Lienzo)
   canvasEditRect?: CanvasEditRect;
   canvasEditConfig?: CanvasEditConfig;
@@ -595,12 +585,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   onConfirmFilterSession,
   onCancelFilterSession,
   onResetFilterSession,
-  aiBarActive,
-  onToggleAiBar,
-  quickAiOptions,
-  onChangeQuickAiOptions,
-  onGenerateQuickAi,
-  isGeneratingQuickAi = false,
   canvasEditRect,
   canvasEditConfig,
   hasOffCanvasContent = false,
@@ -636,7 +620,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   // Determine the active contextual section
   const activeContextMode = useMemo(() => {
     if (activeFilterSession) return 'filter';
-    if (aiBarActive) return 'ai';
     if (symmetryBarActive) return 'symmetry';
     if (selectedShape) return 'parametric_shape';
     if (activeTool === 'rectangle' || activeTool === 'circle') return 'parametric_shape';
@@ -647,7 +630,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
     return activeTool;
   }, [
     activeFilterSession,
-    aiBarActive,
     symmetryBarActive,
     selectedShape,
     activeTool,
@@ -660,8 +642,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
     switch (activeContextMode) {
       case 'filter':
         return { label: `Filtro: ${activeFilterSession?.name || 'Activo'}`, icon: SlidersHorizontal };
-      case 'ai':
-        return { label: 'IA Rápida', icon: Sparkles };
       case 'symmetry':
         return { label: 'Simetría', icon: FlipHorizontal2 };
       case 'parametric_shape': {
@@ -843,87 +823,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
       );
     }
 
-    // 2. AI QUICK BAR
-    if (activeContextMode === 'ai') {
-      return (
-        <>
-          {matchesFilter('prompt texto descripcion ia generar') && (
-            <input
-              type="text"
-              value={quickAiOptions.prompt}
-              onChange={(e) => onChangeQuickAiOptions({ ...quickAiOptions, prompt: e.target.value })}
-              placeholder="Prompt IA (ej. slash fuego azul, escudo dorado...)"
-              className="h-6 px-2 rounded border text-[10px] w-48 outline-none"
-              style={{
-                backgroundColor: 'var(--studio-bg-elevated)',
-                borderColor: 'var(--studio-border-strong)',
-                color: 'var(--studio-text)',
-              }}
-            />
-          )}
-          <SliderField
-            label="Intensidad"
-            keywords="intensidad fuerza peso ia"
-            value={quickAiOptions.intensity}
-            min={10}
-            max={100}
-            unit="%"
-            onChange={(v) => onChangeQuickAiOptions({ ...quickAiOptions, intensity: v })}
-          />
-          <SelectField
-            label="Estilo"
-            keywords="estilo retro arcade cyberpunk anime fantasia"
-            value={quickAiOptions.style}
-            onChange={(v) => onChangeQuickAiOptions({ ...quickAiOptions, style: v as QuickAiStyleId })}
-            options={[
-              { value: 'arcade_cps2', label: 'Arcade CPS2' },
-              { value: 'retro_16bit', label: 'Retro 16-bit' },
-              { value: 'cyberpunk', label: 'Cyberpunk' },
-              { value: 'anime_cel', label: 'Anime Cel' },
-              { value: 'dark_fantasy', label: 'Fantasía Oscura' },
-            ]}
-          />
-          <ToggleBtn
-            active={quickAiOptions.useReference}
-            onClick={() => onChangeQuickAiOptions({ ...quickAiOptions, useReference: !quickAiOptions.useReference })}
-            label="Referencia"
-            keywords="paleta guia referencia"
-            icon={ImageIcon}
-          />
-          <ToggleBtn
-            active={quickAiOptions.adaptToCanvas}
-            onClick={() => onChangeQuickAiOptions({ ...quickAiOptions, adaptToCanvas: !quickAiOptions.adaptToCanvas })}
-            label="Adaptar lienzo"
-            keywords="adaptacion lienzo escala"
-            icon={Maximize2}
-          />
-          <NumberField
-            label="Var."
-            keywords="variaciones cantidad"
-            value={quickAiOptions.variations}
-            min={1}
-            max={4}
-            onChange={(v) => onChangeQuickAiOptions({ ...quickAiOptions, variations: Math.round(v) })}
-          />
-          <ActionBtn
-            onClick={onGenerateQuickAi}
-            disabled={isGeneratingQuickAi}
-            label={isGeneratingQuickAi ? 'Generando...' : 'Generar'}
-            keywords="crear ejecutar generar ia"
-            icon={Sparkles}
-            variant="primary"
-          />
-          <ActionBtn
-            onClick={onToggleAiBar}
-            label="Volver"
-            keywords="cerrar ia"
-            icon={X}
-          />
-        </>
-      );
-    }
-
-    // 3. SYMMETRY DEDICATED BAR
+    // 2. SYMMETRY DEDICATED BAR
     if (activeContextMode === 'symmetry') {
       return (
         <>
@@ -3236,20 +3136,6 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             >
               <FlipHorizontal2 className="w-3 h-3" />
               {showText && <span>Sim</span>}
-            </button>
-            <button
-              type="button"
-              onClick={onToggleAiBar}
-              title="Abrir controles rápidos de IA en esta barra"
-              className="h-5 px-1.5 rounded border text-[9px] font-medium flex items-center gap-1 whitespace-nowrap"
-              style={{
-                backgroundColor: aiBarActive ? 'var(--studio-accent)' : 'var(--studio-bg-elevated)',
-                borderColor: aiBarActive ? 'var(--studio-accent)' : 'var(--studio-border)',
-                color: aiBarActive ? 'var(--studio-accent-text)' : 'var(--studio-text-muted)',
-              }}
-            >
-              <Sparkles className="w-3 h-3" />
-              {showText && <span>IA</span>}
             </button>
           </>
         )}

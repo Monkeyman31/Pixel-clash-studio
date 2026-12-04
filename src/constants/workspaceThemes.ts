@@ -8,6 +8,10 @@ export type RightPanelId =
   | 'colorwheel'
   | 'symmetry'
   | 'ai'
+  | 'dummie'
+  | 'ref_analysis'
+  | 'motion_transfer'
+  | 'inbetweens'
   | 'references'
   | 'filters'
   | 'library'
@@ -16,12 +20,10 @@ export type RightPanelId =
   | 'timeline'
   | 'toolbar'
   | 'topbar'
-  | 'dummie'
   | 'palette'
   | 'brush_manager'
   | 'textures'
   | 'materials'
-  | 'ai_config'
   | 'preview'
   | 'navigator'
   | 'console'
@@ -31,7 +33,9 @@ export type RightPanelId =
   | 'masks'
   | 'project_explorer'
   | 'workmode'
-  | 'tilesets';
+  | 'tilesets'
+  | 'hud_studio'
+  | 'stage_builder';
 
 export type PanelDockZone = 'top' | 'bottom' | 'left-main' | 'left-mini' | 'right-mini' | 'right-main';
 export type DockOrientation = 'vertical' | 'horizontal' | 'mixed';
@@ -41,7 +45,7 @@ export interface PanelRegistryMeta {
   id: RightPanelId;
   title: string;
   shortLabel: string;
-  category: 'Core' | 'Dibujo y Color' | 'Animación' | 'IA y Referencias' | 'Producción' | 'Sistema';
+  category: 'Core' | 'Dibujo y Color' | 'Animación' | 'Referencias' | 'Producción' | 'Sistema';
   defaultVisible: boolean;
   defaultExpanded: boolean;
   defaultDock: PanelDockZone;
@@ -72,16 +76,20 @@ export const PANEL_REGISTRY: PanelRegistryMeta[] = [
   { id: 'brush_manager', title: 'Brush Manager', shortLabel: 'Brushes', category: 'Dibujo y Color', defaultVisible: false, defaultExpanded: true, defaultDock: 'left-mini', description: 'Biblioteca de pinceles personalizados y presets rápidos.' },
   { id: 'textures', title: 'Texturas Pixel', shortLabel: 'Texturas', category: 'Dibujo y Color', defaultVisible: false, defaultExpanded: true, defaultDock: 'right-mini', description: 'Patrones procedurales, tramas dither y rellenos de superficie.' },
   { id: 'materials', title: 'Materiales & Sombras', shortLabel: 'Material', category: 'Dibujo y Color', defaultVisible: false, defaultExpanded: true, defaultDock: 'right-mini', description: 'Ramps de piel, tela, metal, energía y oro listos para sombreado.' },
-  { id: 'ai', title: 'IA (VFX, Escenarios, HUD & Img➔Px)', shortLabel: 'IA', category: 'IA y Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Suite generativa contextual con inserción segura por frames.' },
-  { id: 'ai_config', title: 'Configuración IA', shortLabel: 'Cfg IA', category: 'IA y Referencias', defaultVisible: false, defaultExpanded: true, defaultDock: 'right-mini', description: 'Fidelidad de estilo, perfiles externos y reglas de inserción.' },
-  { id: 'references', title: 'Referencias Visuales', shortLabel: 'Ref', category: 'IA y Referencias', defaultVisible: true, defaultExpanded: true, defaultDock: 'right-mini', description: 'Tablero infinito de imágenes guía con grupos, opacidad y mezcla.' },
-  { id: 'dummie', title: 'Dummie 2D & Poses', shortLabel: 'Dummie', category: 'IA y Referencias', defaultVisible: false, defaultExpanded: true, defaultDock: 'left-main', description: 'Esqueleto anatómico 2D independiente con 9 rigs y retargeting.' },
+  { id: 'ai', title: 'FX Lab', shortLabel: 'FX Lab', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Acceso directo a FX Lab. Panel limpio preparado para nueva arquitectura.' },
+  { id: 'dummie', title: 'Dummie 2.5D & Poses', shortLabel: 'Dummie', category: 'Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 280, minHeight: 360, description: 'Maniquí digital 2.5D (3/4, volúmenes, escorzo, referencias de movimiento y transferencia de poses).' },
+  { id: 'ref_analysis', title: 'Análisis de Referencias', shortLabel: 'RefLab', category: 'Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Interpretación anatómica, masa corporal, centro de gravedad, dirección, silueta, perspectiva, modo boceto y generación de Dummie.' },
+  { id: 'motion_transfer', title: 'Transferencia de Movimiento', shortLabel: 'Motion', category: 'Animación', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Copia animaciones GIF/WebP/Sheet/PNG sobre tu personaje existente vía Dummie (Libre, Adaptada, Exacta) sin sobrescribir originales.' },
+  { id: 'inbetweens', title: 'Inbetweens Pro', shortLabel: 'Inbetw', category: 'Animación', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Generador profesional de frames intermedios entre Pose A y Pose B con curvas de velocidad, aceleración, rebote y peso editables.' },
+  { id: 'references', title: 'Referencias Visuales', shortLabel: 'Ref', category: 'Referencias', defaultVisible: true, defaultExpanded: true, defaultDock: 'right-mini', description: 'Tablero infinito de imágenes guía con grupos, opacidad y mezcla.' },
   { id: 'filters', title: 'Filtros & Capas de Ajuste', shortLabel: 'Filtros', category: 'Dibujo y Color', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Tono, saturación, brillo, GameBoy y outline automático.' },
   { id: 'library', title: 'Biblioteca / Activos (Assets)', shortLabel: 'Assets', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Stamps, props reutilizables y uploads del usuario.' },
   { id: 'combat', title: 'Fighting Game Studio', shortLabel: 'Combat', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Hitboxes, hurtboxes, ventaja de frames y test de combate.' },
   { id: 'stage', title: 'Escenario & Sparring', shortLabel: 'Stage', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Fondo de entrenamiento, suelo y dummy rival.' },
   { id: 'workmode', title: 'Modo de Trabajo & Estudio', shortLabel: 'Modo', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Modos Fighter, Stage (Parallax), HUD/UI, FX Lab, Tileset 3×3, Portrait y Cutscene.' },
   { id: 'tilesets', title: 'Tilesets y Tiles de Escenario', shortLabel: 'Tilesets', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Crear, importar, exportar, organizar y agrupar tiles con categorías y autotile.' },
+  { id: 'stage_builder', title: 'Stage Builder & Prop Builder 2.5D', shortLabel: 'StageBld', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 300, minHeight: 400, description: 'Construcción asistida de escenarios, perspectiva, tilesets, objetos/props 2.5D multi-vista, constructor modular, parallax y biblioteca.' },
+  { id: 'hud_studio', title: 'Sistema de Estilos & HUD Studio', shortLabel: 'HUD/Estilo', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Detecta el estilo del proyecto o referencia externa (PNG/WEBP/GIF/Screenshot) para generar barras, retratos, menús y pantallas de selección coherentes.' },
   { id: 'timeline', title: 'Línea de Tiempo', shortLabel: 'Timeline', category: 'Animación', defaultVisible: true, defaultExpanded: true, defaultDock: 'bottom', minWidth: 260, minHeight: 110, description: 'Línea de tiempo acoplable arriba, abajo, costados o flotante con redimensionamiento total.' },
   { id: 'preview', title: 'Vista Previa Animada', shortLabel: 'Preview', category: 'Animación', defaultVisible: false, defaultExpanded: false, defaultDock: 'left-main', description: 'Visor independiente de bucle animado y zoom.' },
   { id: 'navigator', title: 'Navegador de Lienzo', shortLabel: 'Nav', category: 'Core', defaultVisible: false, defaultExpanded: false, defaultDock: 'left-main', description: 'Minimapa general del sprite con control de zoom rápido.' },
@@ -159,6 +167,18 @@ export const MINI_PREVIEW_MIN_HEIGHT = 96;
 export const MINI_PREVIEW_MAX_HEIGHT = 280;
 export const MINI_PREVIEW_POLICY_VERSION = 2;
 
+export interface MiniZoneConfig {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  order: number;
+  panelIds: RightPanelId[];
+  parentZoneId?: string | null;
+  defaultCategories?: PanelRegistryMeta['category'][];
+  dock?: 'left-mini' | 'right-mini';
+}
+
 export interface WorkspaceLayoutConfig {
   templateId: string;
   toolbarPosition: 'left' | 'right' | 'hidden';
@@ -201,6 +221,7 @@ export interface WorkspaceLayoutConfig {
   integratedTitlebarTabs?: boolean;
   rightPanels: RightPanelConfig[];
   tabGroups?: TabbedPanelGroup[];
+  miniZones?: MiniZoneConfig[];
   floatingPanels?: Record<string, FloatingPanelState>;
   collapsedSections?: Record<string, boolean>;
   layersSectionHeights?: {
@@ -352,6 +373,142 @@ export const DEFAULT_TOOL_ORDER: ToolType[] = [
   'zoom',
 ];
 
+export const DEFAULT_MINI_ZONES: MiniZoneConfig[] = [
+  {
+    id: 'zone-referencias',
+    name: 'Referencias',
+    color: '#38bdf8',
+    collapsed: false,
+    order: 0,
+    panelIds: ['dummie', 'ref_analysis', 'references'],
+    parentZoneId: null,
+    defaultCategories: ['Referencias'],
+  },
+  {
+    id: 'zone-animacion',
+    name: 'Animación',
+    color: '#34d399',
+    collapsed: false,
+    order: 1,
+    panelIds: ['timeline', 'animation', 'keyframes', 'motion_transfer', 'inbetweens', 'combat', 'preview'],
+    parentZoneId: null,
+    defaultCategories: ['Animación'],
+  },
+  {
+    id: 'zone-escenario',
+    name: 'Escenario',
+    color: '#fbbf24',
+    collapsed: false,
+    order: 2,
+    panelIds: ['stage_builder', 'hud_studio', 'tilesets', 'stage', 'workmode'],
+    parentZoneId: null,
+    defaultCategories: ['Producción'],
+  },
+  {
+    id: 'zone-dibujo',
+    name: 'Dibujo y Color',
+    color: '#f472b6',
+    collapsed: false,
+    order: 3,
+    panelIds: [
+      'brushes',
+      'colorwheel',
+      'symmetry',
+      'filters',
+      'palette',
+      'brush_manager',
+      'textures',
+      'materials',
+      'vector_editor',
+    ],
+    parentZoneId: null,
+    defaultCategories: ['Dibujo y Color'],
+  },
+  {
+    id: 'zone-sistema',
+    name: 'Core y Sistema',
+    color: '#a78bfa',
+    collapsed: false,
+    order: 4,
+    panelIds: [
+      'layers',
+      'properties',
+      'history',
+      'masks',
+      'library',
+      'ai',
+      'navigator',
+      'project_explorer',
+      'console',
+      'toolbar',
+      'topbar',
+    ],
+    parentZoneId: null,
+    defaultCategories: ['Core', 'Sistema'],
+  },
+];
+
+export function resolveMiniZonesWithInheritance(
+  rawZones?: MiniZoneConfig[] | null
+): MiniZoneConfig[] {
+  const validPanelIds = new Set(PANEL_REGISTRY.map((m) => m.id));
+  const sourceZones =
+    Array.isArray(rawZones) && rawZones.length > 0 ? rawZones : DEFAULT_MINI_ZONES;
+
+  const seenPanelIds = new Set<RightPanelId>();
+  const normalized: MiniZoneConfig[] = sourceZones
+    .filter((z) => z && typeof z.id === 'string' && z.id.trim().length > 0)
+    .map((z, idx) => {
+      const uniquePanels: RightPanelId[] = [];
+      for (const pid of z.panelIds || []) {
+        if (validPanelIds.has(pid) && !seenPanelIds.has(pid)) {
+          seenPanelIds.add(pid);
+          uniquePanels.push(pid);
+        }
+      }
+      return {
+        id: z.id,
+        name: (z.name || `Zona ${idx + 1}`).trim(),
+        color: z.color || '#38bdf8',
+        collapsed: Boolean(z.collapsed),
+        order: typeof z.order === 'number' && Number.isFinite(z.order) ? z.order : idx,
+        panelIds: uniquePanels,
+        parentZoneId: z.parentZoneId || null,
+        defaultCategories: z.defaultCategories,
+        dock: z.dock,
+      };
+    });
+
+  if (normalized.length === 0) {
+    return DEFAULT_MINI_ZONES.map((z) => ({ ...z, panelIds: [...z.panelIds] }));
+  }
+
+  // Validate parentZoneId links (no orphan/self references)
+  const zoneIdSet = new Set(normalized.map((z) => z.id));
+  for (const z of normalized) {
+    if (z.parentZoneId && (z.parentZoneId === z.id || !zoneIdSet.has(z.parentZoneId))) {
+      z.parentZoneId = null;
+    }
+  }
+
+  // Automatic inheritance: any current or future panel in PANEL_REGISTRY not yet assigned
+  // is automatically slotted into its category's matching Mini-Zone.
+  for (const meta of PANEL_REGISTRY) {
+    if (seenPanelIds.has(meta.id)) continue;
+    const matchedZone =
+      normalized.find((z) => z.defaultCategories?.includes(meta.category)) ||
+      normalized.find((z) => z.id === 'zone-sistema') ||
+      normalized[normalized.length - 1];
+    if (matchedZone) {
+      matchedZone.panelIds.push(meta.id);
+      seenPanelIds.add(meta.id);
+    }
+  }
+
+  normalized.sort((a, b) => a.order - b.order);
+  return normalized.map((z, idx) => ({ ...z, order: idx }));
+}
+
 export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayoutConfig = {
   templateId: 'pixel_art',
   toolbarPosition: 'left',
@@ -399,6 +556,7 @@ export const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayoutConfig = {
   integratedTitlebarTabs: true,
   rightPanels: DEFAULT_RIGHT_PANELS,
   tabGroups: DEFAULT_TAB_GROUPS,
+  miniZones: DEFAULT_MINI_ZONES,
   floatingPanels: {},
   collapsedSections: {},
   layersSectionHeights: {
@@ -437,6 +595,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         filters: { dock: 'right-mini', expanded: true, visible: true },
         library: { dock: 'right-mini', expanded: true, visible: true },
         ai: { dock: 'right-mini', expanded: false, visible: true },
+        dummie: { dock: 'right-mini', expanded: false, visible: true },
         combat: { dock: 'right-mini', expanded: false, visible: true },
         stage: { dock: 'right-mini', expanded: false, visible: false },
         timeline: { dock: 'bottom', expanded: true, visible: true },
@@ -446,7 +605,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
   {
     id: 'animacion',
     name: 'Animación',
-    description: 'Timeline ampliada, Vista Previa Animada, Keyframes, Animación y Capas con Dummie.',
+    description: 'Timeline ampliada, Vista Previa Animada, Keyframes, Animación y Capas.',
     badge: 'Animación',
     defaultFileName: 'workspace_animation.pcslayout',
     layout: {
@@ -463,6 +622,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         properties: { dock: 'right-main', expanded: true, visible: true },
         history: { dock: 'right-main', expanded: true, visible: true },
         references: { dock: 'left-mini', expanded: true, visible: true },
+        dummie: { dock: 'right-mini', expanded: true, visible: true },
         brushes: { dock: 'left-mini', expanded: true, visible: true },
         colorwheel: { dock: 'right-mini', expanded: true, visible: true },
         timeline: { dock: 'bottom', expanded: true, visible: true },
@@ -501,7 +661,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
   {
     id: 'diseno_personajes',
     name: 'Diseño de Personajes',
-    description: 'Dummie 2D independiente, Referencias, Paleta de colores, Materiales y Capas Photoshop.',
+    description: 'Referencias, Paleta de colores, Materiales y Capas Photoshop.',
     badge: 'Personajes',
     defaultFileName: 'workspace_character_design.pcslayout',
     layout: {
@@ -509,8 +669,8 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
       templateId: 'diseno_personajes',
       leftMainWidth: 312,
       rightPanels: mapPanelsWithOverrides({
-        dummie: { dock: 'left-main', expanded: true, visible: true },
         references: { dock: 'left-main', expanded: true, visible: true },
+        dummie: { dock: 'left-mini', expanded: true, visible: true },
         palette: { dock: 'left-main', expanded: true, visible: true },
         materials: { dock: 'left-mini', expanded: true, visible: true },
         brushes: { dock: 'left-mini', expanded: true, visible: true },
@@ -576,34 +736,6 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         properties: { dock: 'right-main', expanded: true, visible: true },
         history: { dock: 'right-main', expanded: true, visible: true },
         filters: { dock: 'right-mini', expanded: true, visible: true },
-        ai: { dock: 'right-mini', expanded: true, visible: true },
-        timeline: { dock: 'bottom', expanded: true, visible: true },
-      }),
-    },
-  },
-  {
-    id: 'ia_generativa',
-    name: 'IA Generativa',
-    description: 'Panel IA Contextual + Configuración IA + Referencias + Dummie + Capas no destructivas.',
-    badge: 'IA Studio',
-    defaultFileName: 'workspace_ai.pcslayout',
-    layout: {
-      ...DEFAULT_WORKSPACE_LAYOUT,
-      templateId: 'ia_generativa',
-      leftMainWidth: 320,
-      rightMainWidth: 344,
-      rightPanels: mapPanelsWithOverrides({
-        ai: { dock: 'left-main', expanded: true, visible: true },
-        ai_config: { dock: 'left-main', expanded: true, visible: true },
-        references: { dock: 'left-main', expanded: true, visible: true },
-        dummie: { dock: 'left-mini', expanded: true, visible: true },
-        layers: { dock: 'right-main', expanded: true, visible: true },
-        properties: { dock: 'right-main', expanded: true, visible: true },
-        history: { dock: 'right-main', expanded: true, visible: true },
-        filters: { dock: 'right-mini', expanded: true, visible: true },
-        colorwheel: { dock: 'right-mini', expanded: true, visible: true },
-        brushes: { dock: 'left-mini', expanded: true, visible: true },
-        library: { dock: 'right-mini', expanded: true, visible: true },
         timeline: { dock: 'bottom', expanded: true, visible: true },
       }),
     },
@@ -674,7 +806,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
   {
     id: 'blender_style',
     name: 'Blender Style',
-    description: 'Explorador de Proyectos, Propiedades, Dummie 2D, Consola inferior y Modo Libertad Total activado.',
+    description: 'Explorador de Proyectos, Propiedades, Consola inferior y Modo Libertad Total activado.',
     badge: 'Blender',
     defaultFileName: 'workspace_blender.pcslayout',
     layout: {
@@ -698,7 +830,6 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         properties: { dock: 'right-main', expanded: true, visible: true },
         layers: { dock: 'right-main', expanded: true, visible: true },
         history: { dock: 'right-main', expanded: true, visible: true },
-        dummie: { dock: 'left-main', expanded: true, visible: true },
         timeline: { dock: 'bottom', expanded: true, visible: true },
         console: { dock: 'bottom', expanded: true, visible: true },
         topbar: { dock: 'top', expanded: true, visible: true },
@@ -759,7 +890,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
   {
     id: 'ui_hud',
     name: 'UI / HUD',
-    description: 'Herramientas vectoriales, Propiedades numéricas, Filtros de color y Generador HUD al frente.',
+    description: 'Herramientas vectoriales, Propiedades numéricas y Filtros de color al frente.',
     badge: 'UI / HUD',
     defaultFileName: 'workspace_uihud.pcslayout',
     layout: {
@@ -771,7 +902,6 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         properties: { dock: 'right-main', expanded: true, visible: true },
         layers: { dock: 'right-main', expanded: true, visible: true },
         history: { dock: 'right-main', expanded: true, visible: true },
-        ai: { dock: 'left-main', expanded: true, visible: true },
         vector_editor: { dock: 'left-main', expanded: true, visible: true },
         filters: { dock: 'right-mini', expanded: true, visible: true },
         colorwheel: { dock: 'right-mini', expanded: true, visible: true },
@@ -1113,9 +1243,9 @@ export function sanitizeWorkspaceLayout(parsed: Partial<WorkspaceLayoutConfig>):
   };
   const isLegacyMiniPreviewLayout = parsed.miniPreviewPolicyVersion !== MINI_PREVIEW_POLICY_VERSION;
 
+  const validIds = new Set(DEFAULT_RIGHT_PANELS.map((dp) => dp.id));
   let mergedPanels: RightPanelConfig[] = DEFAULT_RIGHT_PANELS;
   if (Array.isArray(parsed.rightPanels) && parsed.rightPanels.length > 0) {
-    const validIds = new Set(DEFAULT_RIGHT_PANELS.map((dp) => dp.id));
     const filteredSaved = parsed.rightPanels
       .filter((p: RightPanelConfig) => validIds.has(p.id))
       .map((p: RightPanelConfig) => {
@@ -1133,6 +1263,34 @@ export function sanitizeWorkspaceLayout(parsed: Partial<WorkspaceLayoutConfig>):
       return dp;
     });
     mergedPanels = [...filteredSaved, ...missingDefaults];
+  }
+
+  const rawTemplateId = parsed.templateId as string | undefined;
+  const safeTemplateId =
+    rawTemplateId === 'ia_generativa' || !rawTemplateId
+      ? DEFAULT_WORKSPACE_LAYOUT.templateId
+      : parsed.templateId!;
+
+  const safeTabGroups = Array.isArray(parsed.tabGroups) && parsed.tabGroups.length > 0
+    ? parsed.tabGroups
+        .map((g) => {
+          const panelIds = (g.panelIds || []).filter((id) => validIds.has(id));
+          return {
+            ...g,
+            panelIds,
+            activePanelId: validIds.has(g.activePanelId) ? g.activePanelId : panelIds[0],
+          };
+        })
+        .filter((g) => g.panelIds.length >= 2)
+    : DEFAULT_TAB_GROUPS;
+
+  const safeFloatingPanels: Record<string, FloatingPanelState> = {};
+  if (parsed.floatingPanels && typeof parsed.floatingPanels === 'object') {
+    for (const [panelId, state] of Object.entries(parsed.floatingPanels)) {
+      if (validIds.has(panelId as RightPanelId) && state) {
+        safeFloatingPanels[panelId] = state;
+      }
+    }
   }
 
   const clampedMiniWidth =
@@ -1226,11 +1384,11 @@ export function sanitizeWorkspaceLayout(parsed: Partial<WorkspaceLayoutConfig>):
       typeof parsed.miniFlyoutWidth === 'number' && !Number.isNaN(parsed.miniFlyoutWidth)
         ? Math.max(220, Math.min(600, Math.round(parsed.miniFlyoutWidth)))
         : DEFAULT_WORKSPACE_LAYOUT.miniFlyoutWidth,
+    templateId: safeTemplateId,
     rightPanels: mergedPanels,
-    tabGroups: Array.isArray(parsed.tabGroups) && parsed.tabGroups.length > 0
-      ? parsed.tabGroups
-      : DEFAULT_WORKSPACE_LAYOUT.tabGroups,
-    floatingPanels: parsed.floatingPanels || {},
+    tabGroups: safeTabGroups.length > 0 ? safeTabGroups : DEFAULT_WORKSPACE_LAYOUT.tabGroups,
+    miniZones: resolveMiniZonesWithInheritance(parsed.miniZones),
+    floatingPanels: safeFloatingPanels,
     collapsedSections: parsed.collapsedSections || {},
     layersSectionHeights: {
       ...DEFAULT_WORKSPACE_LAYOUT.layersSectionHeights!,

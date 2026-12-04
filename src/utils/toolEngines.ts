@@ -7,7 +7,6 @@ import {
   MagicWandOptions,
   MoveToolOptions,
   OptionsBarState,
-  QuickAiBarOptions,
   SelectionArea,
   SelectionBooleanMode,
   SelectionDisplayConfig,
@@ -142,15 +141,6 @@ export const DEFAULT_OPTIONS_BAR_STATE: OptionsBarState = {
   floatX: 80,
   floatY: 88,
   floatWidth: 920,
-};
-
-export const DEFAULT_QUICK_AI_OPTIONS: QuickAiBarOptions = {
-  prompt: 'Aura de energía pixel art vibrante',
-  intensity: 75,
-  style: 'arcade_cps2',
-  useReference: false,
-  adaptToCanvas: true,
-  variations: 1,
 };
 
 const OPTIONS_BAR_STORAGE_KEY = 'pixelclash_options_bar_v1';
@@ -1763,75 +1753,4 @@ export function morphSelectionMask(
   return combineSelectionMasks(null, mask, width, height, 'replace', sel.shape || 'magic_wand');
 }
 
-export function generateQuickAiSpriteGrid(
-  width: number,
-  height: number,
-  opts: QuickAiBarOptions,
-  primaryColor: string,
-  secondaryColor: string,
-  activePaletteColors: string[],
-  variationIndex: number = 0
-): (string | null)[][] {
-  const grid: (string | null)[][] = Array.from({ length: height }, () => Array(width).fill(null));
-  const promptLower = (opts.prompt || '').toLowerCase();
-  const seedBase =
-    promptLower.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17) +
-    variationIndex * 997;
-
-  const stylePalettes: Record<QuickAiBarOptions['style'], string[]> = {
-    retro_16bit: ['#fef08a', '#f97316', '#dc2626', '#4c1d95', '#1e1b4b'],
-    arcade_cps2: ['#ffffff', '#38bdf8', '#2563eb', '#7c3aed', '#0f172a'],
-    cyberpunk: ['#f0abfc', '#22d3ee', '#e11d48', '#4f46e5', '#090d1a'],
-    anime_cel: ['#ffffff', '#fde047', '#fb7185', '#6366f1', '#1e293b'],
-    dark_fantasy: ['#fed7aa', '#b45309', '#7f1d1d', '#312e81', '#0c0a09'],
-  };
-  const pal =
-    opts.useReference && activePaletteColors.length >= 3
-      ? activePaletteColors.slice(0, 6)
-      : [primaryColor, secondaryColor, ...stylePalettes[opts.style]].slice(0, 6);
-
-  const cx = Math.floor(width / 2) + ((variationIndex % 3) - 1);
-  const cy = Math.floor(height / 2);
-  const scale = opts.adaptToCanvas ? 0.42 : 0.3;
-  const rx = Math.max(3, Math.floor(width * scale));
-  const ry = Math.max(3, Math.floor(height * scale));
-  const intensity = Math.max(0.15, Math.min(1, (opts.intensity || 75) / 100));
-
-  const isSlash = /espada|slash|corte|sword|blade|golpe|punch/.test(promptLower);
-  const isFire = /fuego|fire|llama|flame|explosi|hadoken|aura|energia/.test(promptLower);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const dx = (x - cx) / rx;
-      const dy = (y - cy) / ry;
-      const dist = Math.hypot(dx, dy);
-      const angle = Math.atan2(dy, dx);
-      const n = Math.sin(angle * (isSlash ? 3 : 5) + seedBase * 0.01) * 0.24 * intensity;
-
-      if (isSlash) {
-        const arcDist = Math.abs(dist - (0.72 + n * 0.3));
-        if (arcDist < 0.22 * intensity && angle > -2.2 && angle < 1.1) {
-          const idx = arcDist < 0.07 ? 0 : arcDist < 0.14 ? 1 : 2;
-          grid[y][x] = pal[Math.min(pal.length - 1, idx)];
-        }
-      } else if (isFire) {
-        const flame = dist + dy * 0.28 + n;
-        if (flame < 0.92 * intensity + 0.18) {
-          const norm = Math.max(0, Math.min(0.99, flame / (0.95 * intensity + 0.2)));
-          const idx = Math.floor(norm * pal.length);
-          grid[y][x] = pal[Math.min(pal.length - 1, idx)];
-        }
-      } else {
-        // Emblem / crystalline energy sprite
-        const diamond = (Math.abs(dx) + Math.abs(dy)) * 0.72 + n;
-        if (diamond < 0.85 * intensity + 0.15) {
-          const norm = Math.max(0, Math.min(0.99, diamond / (0.88 * intensity + 0.18)));
-          const idx = Math.floor(norm * pal.length);
-          grid[y][x] = pal[Math.min(pal.length - 1, idx)];
-        }
-      }
-    }
-  }
-  return grid;
-}
 

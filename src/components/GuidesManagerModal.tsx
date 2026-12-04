@@ -67,7 +67,6 @@ interface GuidesManagerModalProps {
   onDeleteGuide: (id: string) => void;
   onApplyPreset: (kind: GuidePresetKind, replaceExisting: boolean) => void;
   onClearAllGuides: () => void;
-  onSyncDummiePerspective?: (enabled: boolean) => void;
 }
 
 const GUIDE_COLORS = ['#38bdf8', '#f59e0b', '#10b981', '#f43f5e', '#a855f7', '#ec4899', '#e2e8f0'];
@@ -87,7 +86,6 @@ export const GuidesManagerModal: React.FC<GuidesManagerModalProps> = ({
   onDeleteGuide,
   onApplyPreset,
   onClearAllGuides,
-  onSyncDummiePerspective,
 }) => {
   const [tab, setTab] = useState<GuidesModalTab>(initialTab === 'list' ? 'groups' : initialTab);
   const [orientation, setOrientation] = useState<GuideOrientation>('vertical');
@@ -561,23 +559,6 @@ export const GuidesManagerModal: React.FC<GuidesManagerModalProps> = ({
                     />
                     <Magnet className="w-3.5 h-3.5" />
                     <span>Ajustar a perspectiva</span>
-                  </label>
-
-                  <label className="flex items-center gap-1.5 cursor-pointer text-emerald-300">
-                    <input
-                      type="checkbox"
-                      checked={guidesConfig.dummieFollowPerspective}
-                      onChange={(e) => {
-                        onChangeGuidesConfig({
-                          ...guidesConfig,
-                          dummieFollowPerspective: e.target.checked,
-                        });
-                        onSyncDummiePerspective?.(e.target.checked);
-                      }}
-                      className="accent-emerald-400"
-                    />
-                    <User className="w-3.5 h-3.5" />
-                    <span>Dummie respeta perspectiva</span>
                   </label>
                 </div>
               </div>

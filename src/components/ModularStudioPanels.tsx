@@ -25,8 +25,6 @@ import {
   Wand2,
 } from 'lucide-react';
 import {
-  AiContextualMode,
-  AiExternalProfileId,
   BrushSettings,
   DEFAULT_ONION_SKIN_CONFIG,
   DEFAULT_ONION_SKIN_TRAIL_CONFIG,
@@ -43,13 +41,11 @@ import {
   OnionSkinDirectionConfig,
   OnionSkinDisplayMode,
   OnionSkinPresetId,
-  ReferenceItem,
   ToolType,
   VectorToolConfig,
 } from '../types';
 import { FIGHTING_GAME_PALETTES } from '../constants/palettes';
 import { renderFramePreviewToTargetCanvas } from '../utils/pixelMath';
-import { AI_EXTERNAL_PROFILES } from '../utils/projectContextAi';
 import {
   ONION_BLEND_MODE_OPTIONS,
   ONION_COLOR_MODE_OPTIONS,
@@ -583,87 +579,7 @@ export const MaterialsPanel: React.FC<{
 );
 
 // =========================================================
-// 6. CONFIGURACIÓN IA (AI_CONFIG)
-// =========================================================
-export const AiConfigPanel: React.FC<{
-  autoApplyAllFrames: boolean;
-  onToggleAutoApplyAllFrames: () => void;
-  references: ReferenceItem[];
-  onToggleRefAiGuide: (id: string, next: boolean) => void;
-  onOpenAiPanel: () => void;
-}> = ({ autoApplyAllFrames, onToggleAutoApplyAllFrames, references, onToggleRefAiGuide, onOpenAiPanel }) => {
-  const [aiMode, setAiMode] = useState<AiContextualMode>('keep');
-  const [aiProfile, setAiProfile] = useState<AiExternalProfileId>('kof');
-  const guideRefs = references.filter((r) => r.useAsAiGuide);
-
-  return (
-    <div className="p-2.5 flex flex-col gap-2 text-[11px]">
-      <div className="flex flex-col gap-1">
-        <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>Estilo Objetivo:</span>
-        <select
-          value={aiMode}
-          onChange={(e) => setAiMode(e.target.value as AiContextualMode)}
-          className="px-2 py-1 rounded border text-[10px]"
-          style={{ backgroundColor: 'var(--studio-bg-elevated)', borderColor: 'var(--studio-border-strong)', color: 'var(--studio-text)' }}
-        >
-          <option value="keep">Mantener estilo actual</option>
-          <option value="auto_detect">Detectar automáticamente</option>
-          <option value="custom">Personalizado (Elegir perfil)</option>
-          <option value="blend">Mezclar estilo (50%)</option>
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>Perfil de Estilo ({AI_EXTERNAL_PROFILES.length} estilos):</span>
-        <select
-          value={aiProfile}
-          onChange={(e) => setAiProfile(e.target.value as AiExternalProfileId)}
-          className="px-2 py-1 rounded border text-[10px]"
-          style={{ backgroundColor: 'var(--studio-bg-elevated)', borderColor: 'var(--studio-border-strong)', color: 'var(--studio-text)' }}
-        >
-          {AI_EXTERNAL_PROFILES.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({p.era})
-            </option>
-          ))}
-        </select>
-      </div>
-      <label className="flex items-center justify-between gap-2 p-2 rounded border cursor-pointer" style={{ backgroundColor: 'var(--studio-bg-card)', borderColor: 'var(--studio-border)' }}>
-        <span className="text-[10px]">Aplicar IA directo a todos los frames</span>
-        <input
-          type="checkbox"
-          checked={autoApplyAllFrames}
-          onChange={onToggleAutoApplyAllFrames}
-          className="accent-amber-400"
-        />
-      </label>
-      <div className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
-        Guías IA activas: <strong style={{ color: 'var(--studio-accent)' }}>{guideRefs.length}</strong> / {references.length}
-      </div>
-      {references.slice(0, 4).map((r) => (
-        <label key={r.id} className="flex items-center justify-between text-[10px] px-1">
-          <span className="truncate">{r.name}</span>
-          <input
-            type="checkbox"
-            checked={Boolean(r.useAsAiGuide)}
-            onChange={(e) => onToggleRefAiGuide(r.id, e.target.checked)}
-            className="accent-amber-400"
-          />
-        </label>
-      ))}
-      <button
-        type="button"
-        onClick={onOpenAiPanel}
-        className="w-full py-1.5 rounded border font-bold text-[10px] flex items-center justify-center gap-1"
-        style={{ backgroundColor: 'var(--studio-accent)', color: 'var(--studio-accent-text)', borderColor: 'var(--studio-accent)' }}
-      >
-        <Sparkles className="w-3.5 h-3.5" /> Abrir Generador IA
-      </button>
-    </div>
-  );
-};
-
-// =========================================================
-// 7. CONSOLA DE ESTUDIO (CONSOLE)
+// 6. CONSOLA DE ESTUDIO (CONSOLE)
 // =========================================================
 export const StudioConsolePanel: React.FC<{
   logs: string[];

@@ -500,8 +500,8 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   const panelGroups: { label: string; ids: RightPanelId[] }[] = [
     { label: 'Dibujo y Color', ids: ['colorwheel', 'brushes', 'symmetry', 'filters'] },
-    { label: 'Capas y Escena', ids: ['layers', 'properties', 'references', 'library'] },
-    { label: 'Animación e IA', ids: ['timeline', 'combat', 'workmode', 'ai', 'toolbar', 'topbar'] },
+    { label: 'Capas y Escena', ids: ['layers', 'properties', 'references', 'dummie', 'library'] },
+    { label: 'Animación y FX', ids: ['timeline', 'combat', 'workmode', 'ai', 'toolbar', 'topbar'] },
   ];
 
   const renderPanelToggleRow = (p: WorkspaceLayoutConfig['rightPanels'][number]) => {
@@ -1211,7 +1211,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
             >
               <span className="flex items-center gap-2">
                 <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                <span>Generar Efecto (IA FX)...</span>
+                <span>Generador FX (Estudio VFX)...</span>
               </span>
               <span className="text-[10px] font-mono text-violet-400">17 FX</span>
             </button>
@@ -1720,23 +1720,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 >
                   <span>Selección Directa (Nodos)</span>
                   <span className="text-[10px] text-slate-500 font-mono">A</span>
-                </button>
-              </SubMenu>
-            )}
-
-            {onFocusPanel && (
-              <SubMenu
-                label="IA"
-                icon={<Sparkles className="w-3.5 h-3.5 text-purple-400" />}
-                widthClass="w-60"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleItemClick(() => onFocusPanel('ai'))}
-                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] text-left text-purple-200"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Abrir Suite IA (Escenarios / Img→Px)</span>
                 </button>
               </SubMenu>
             )}
@@ -2290,6 +2273,31 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
             {onFocusPanel && (
               <>
+                <div className="h-[1px] bg-[#22283a] my-1" />
+                <button
+                  type="button"
+                  onClick={() => handleItemClick(() => onFocusPanel('ref_analysis'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-emerald-200"
+                >
+                  <Scan className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Análisis Avanzado de Referencias</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleItemClick(() => onFocusPanel('motion_transfer'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-cyan-200"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Transferencia de Movimiento (Dummie)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleItemClick(() => onFocusPanel('inbetweens'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-indigo-200"
+                >
+                  <Film className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>Inbetweens Profesionales (A → B)</span>
+                </button>
                 <div className="h-[1px] bg-[#22283a] my-1" />
                 <button
                   type="button"
