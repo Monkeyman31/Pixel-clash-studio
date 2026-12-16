@@ -25,9 +25,24 @@ import {
   Share2,
   Scan,
   Monitor,
+  Compass,
 } from 'lucide-react';
-import { SelectionDisplayConfig, SelectionDisplayMode } from '../types';
+import {
+  ProjectWorkMode,
+  SelectionDisplayConfig,
+  SelectionDisplayMode,
+  WorkModeVisualBehaviorPreset,
+  WorkModeVisualPreferences,
+} from '../types';
 import { DEFAULT_SELECTION_DISPLAY_CONFIG } from '../utils/toolEngines';
+import {
+  DEFAULT_WORK_MODE_COLORS,
+  DEFAULT_WORK_MODE_VISUAL_PREFERENCES,
+  WORK_MODE_BEHAVIOR_PRESETS,
+  WORK_MODE_ORDER,
+  WORK_MODES_REGISTRY,
+  applyWorkModeBehaviorPreset,
+} from '../utils/workModesEngine';
 import { StudioSlider } from './StudioSlider';
 import {
   AutoCollapseMode,
@@ -68,9 +83,11 @@ import {
   serializeWorkspaceToPcsLayout,
 } from '../constants/workspaceThemes';
 
+export type WorkspaceModalTab = 'layout' | 'style' | 'selections' | 'minipreview' | 'workmodes';
+
 interface WorkspaceLayoutModalProps {
   isOpen: boolean;
-  initialTab?: 'layout' | 'style' | 'selections' | 'minipreview';
+  initialTab?: WorkspaceModalTab;
   onClose: () => void;
   layout: WorkspaceLayoutConfig;
   onChangeLayout: (next: WorkspaceLayoutConfig) => void;
@@ -84,6 +101,10 @@ interface WorkspaceLayoutModalProps {
   onToggleUiEditMode?: () => void;
   selectionDisplayConfig?: SelectionDisplayConfig;
   onChangeSelectionDisplayConfig?: (next: SelectionDisplayConfig) => void;
+  activeWorkMode?: ProjectWorkMode;
+  onChangeWorkMode?: (mode: ProjectWorkMode) => void;
+  workModeVisualPrefs?: WorkModeVisualPreferences;
+  onChangeWorkModeVisualPrefs?: (next: WorkModeVisualPreferences) => void;
 }
 
 const TIMELINE_SECTION_LABELS: Record<TimelineSectionId, { title: string; subtitle: string }> = {
@@ -190,8 +211,12 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
   onToggleUiEditMode,
   selectionDisplayConfig = DEFAULT_SELECTION_DISPLAY_CONFIG,
   onChangeSelectionDisplayConfig,
+  activeWorkMode = 'fighter',
+  onChangeWorkMode,
+  workModeVisualPrefs = DEFAULT_WORK_MODE_VISUAL_PREFERENCES,
+  onChangeWorkModeVisualPrefs,
 }) => {
-  const [activeTab, setActiveTab] = useState<'layout' | 'style' | 'selections' | 'minipreview'>(initialTab);
+  const [activeTab, setActiveTab] = useState<WorkspaceModalTab>(initialTab);
   const [customLayoutName, setCustomLayoutName] = useState<string>('');
   const importLayoutRef = useRef<HTMLInputElement>(null);
   const importThemeRef = useRef<HTMLInputElement>(null);
@@ -218,10 +243,30 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
   };
 
   const toggleRightPanelVisible = (id: string) => {
+    const exists = layout.rightPanels.some((p) => p.id === id);
+    if (exists) {
+      onChangeLayout({
+        ...layout,
+        templateId: 'custom',
+        rightPanels: layout.rightPanels.map((p) => (p.id === id ? { ...p, visible: !p.visible } : p)),
+      });
+      return;
+    }
+    const meta = PANEL_REGISTRY.find((m) => m.id === id);
+    if (!meta) return;
     onChangeLayout({
       ...layout,
       templateId: 'custom',
-      rightPanels: layout.rightPanels.map((p) => (p.id === id ? { ...p, visible: !p.visible } : p)),
+      rightPanels: [
+        ...layout.rightPanels,
+        {
+          id: meta.id,
+          title: meta.title,
+          visible: !meta.defaultVisible,
+          expanded: meta.defaultExpanded,
+          dock: meta.defaultDock,
+        },
+      ],
     });
   };
 
@@ -252,7 +297,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
     a.href = url;
     a.download = fname;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleImportPcsLayout = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -374,6 +419,17 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
               >
                 <Monitor className="w-3.5 h-3.5" />
                 <span>Mini Preview</span>
+              </button>
+              <button
+                onClick={() => setActiveTab('workmodes')}
+                className="px-3 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                style={{
+                  backgroundColor: activeTab === 'workmodes' ? 'var(--studio-accent)' : 'transparent',
+                  color: activeTab === 'workmodes' ? 'var(--studio-accent-text)' : 'var(--studio-text-muted)',
+                }}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>Modos de Proyecto</span>
               </button>
             </div>
 
@@ -984,10 +1040,18 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                 </h3>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {layout.rightPanels.map((panel, idx) => {
-                    const meta = PANEL_REGISTRY.find((m) => m.id === panel.id);
+                  {PANEL_REGISTRY.map((meta) => {
+                    const idx = layout.rightPanels.findIndex((p) => p.id === meta.id);
+                    const panel =
+                      (idx >= 0 ? layout.rightPanels[idx] : undefined) || {
+                        id: meta.id,
+                        title: meta.title,
+                        visible: meta.defaultVisible,
+                        expanded: meta.defaultExpanded,
+                        dock: meta.defaultDock,
+                      };
                     const disabledFreedom = Boolean(
-                      meta?.requiresTotalFreedom && !(layout.uiEditMode || layout.totalFreedomMode)
+                      meta.requiresTotalFreedom && !(layout.uiEditMode || layout.totalFreedomMode)
                     );
                     return (
                     <div
@@ -1013,12 +1077,25 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                           value={panel.dock || (layout.sidebarPosition === 'left' ? 'left-main' : 'right-main')}
                           onChange={(e) => {
                             const nextDock = e.target.value as PanelDockZone;
+                            const nextPanels =
+                              idx >= 0
+                                ? layout.rightPanels.map((p) =>
+                                    p.id === panel.id ? { ...p, dock: nextDock, visible: true } : p
+                                  )
+                                : [
+                                    ...layout.rightPanels,
+                                    {
+                                      id: meta.id,
+                                      title: meta.title,
+                                      visible: true,
+                                      expanded: meta.defaultExpanded,
+                                      dock: nextDock,
+                                    },
+                                  ];
                             onChangeLayout({
                               ...layout,
                               templateId: 'custom',
-                              rightPanels: layout.rightPanels.map((p) =>
-                                p.id === panel.id ? { ...p, dock: nextDock, visible: true } : p
-                              ),
+                              rightPanels: nextPanels,
                             });
                           }}
                           className="px-1.5 py-0.5 rounded border text-[10px] font-mono"
@@ -1046,7 +1123,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                         </button>
                         <button
                           onClick={() => moveRightPanel(idx, -1)}
-                          disabled={idx === 0}
+                          disabled={idx <= 0}
                           className="p-1 rounded border disabled:opacity-30"
                           style={{ borderColor: 'var(--studio-border-strong)' }}
                           title="Mover arriba"
@@ -1055,7 +1132,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                         </button>
                         <button
                           onClick={() => moveRightPanel(idx, 1)}
-                          disabled={idx === layout.rightPanels.length - 1}
+                          disabled={idx === -1 || idx >= layout.rightPanels.length - 1}
                           className="p-1 rounded border disabled:opacity-30"
                           style={{ borderColor: 'var(--studio-border-strong)' }}
                           title="Mover abajo"
@@ -1655,7 +1732,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                             a.href = url;
                             a.download = `${(customThemeName || 'pixelclash_theme').replace(/\s+/g, '_').toLowerCase()}.pcstheme.json`;
                             a.click();
-                            URL.revokeObjectURL(url);
+                            window.setTimeout(() => URL.revokeObjectURL(url), 1500);
                           }}
                           className="px-2 py-1 rounded border text-[10px] font-semibold flex items-center gap-1 hover:opacity-90 cursor-pointer"
                           style={{
@@ -1770,7 +1847,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                 <div>
                   <h3 className="text-sm font-bold flex items-center gap-2">
                     <Scan className="w-4 h-4" style={{ color: 'var(--studio-accent)' }} />
-                    <span>Preferencias → Interfaz → Selecciones</span>
+                    <span>Interfaz → Selecciones</span>
                   </h3>
                   <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-text-muted)' }}>
                     Personaliza cómo se visualizan los marcos, lazos y máscaras de selección sobre el lienzo.
@@ -1959,7 +2036,7 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
                   <div>
                     <h3 className="text-sm font-bold flex items-center gap-2">
                       <Monitor className="w-4 h-4" style={{ color: 'var(--studio-accent)' }} />
-                      <span>Preferencias → Interfaz → Mini Preview</span>
+                      <span>Interfaz → Mini Preview</span>
                     </h3>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-text-muted)' }}>
                       Controla cómo aparece, recuerda su estado y se dimensiona el panel de Mini Previsualización sin invadir tu área de dibujo.
@@ -2198,6 +2275,376 @@ export const WorkspaceLayoutModal: React.FC<WorkspaceLayoutModalProps> = ({
               </section>
             );
           })()}
+
+          {activeTab === 'workmodes' && (
+            <section className="flex flex-col gap-5">
+              {/* Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <Compass className="w-4 h-4" style={{ color: 'var(--studio-accent)' }} />
+                    <span>Interfaz → Modos de Proyecto</span>
+                  </h3>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-text-muted)' }}>
+                    Controla cómo responde el color de la interfaz, los paneles y las ayudas al cambiar entre los 5 modos de trabajo (sin reiniciar).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeWorkModeVisualPrefs?.({
+                      ...DEFAULT_WORK_MODE_VISUAL_PREFERENCES,
+                      customModeColors: { ...DEFAULT_WORK_MODE_COLORS },
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--studio-bg-card)',
+                    borderColor: 'var(--studio-border-strong)',
+                  }}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Restaurar Predeterminado</span>
+                </button>
+              </div>
+
+              {/* Simple Color Mode Toggle: Cambiar colores según modo vs Mantener tema global */}
+              <div
+                className="p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                style={{
+                  backgroundColor: 'var(--studio-bg-card)',
+                  borderColor: 'var(--studio-border)',
+                }}
+              >
+                <div>
+                  <h4 className="text-xs font-bold">Modo de Color de la Interfaz</h4>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--studio-text-muted)' }}>
+                    Elige si el acento visual de barras, cabeceras y botones se adapta al modo activo o conserva siempre tu tema global.
+                  </p>
+                </div>
+                <div
+                  className="flex items-center p-1 rounded-lg border shrink-0"
+                  style={{
+                    backgroundColor: 'var(--studio-bg-elevated)',
+                    borderColor: 'var(--studio-border-strong)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeWorkModeVisualPrefs?.({
+                        ...workModeVisualPrefs,
+                        changeColorsWithMode: true,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: workModeVisualPrefs.changeColorsWithMode
+                        ? 'var(--studio-accent)'
+                        : 'transparent',
+                      color: workModeVisualPrefs.changeColorsWithMode
+                        ? 'var(--studio-accent-text)'
+                        : 'var(--studio-text-muted)',
+                    }}
+                  >
+                    Cambiar colores según modo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeWorkModeVisualPrefs?.({
+                        ...workModeVisualPrefs,
+                        changeColorsWithMode: false,
+                      })
+                    }
+                    className="px-3 py-1.5 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap"
+                    style={{
+                      backgroundColor: !workModeVisualPrefs.changeColorsWithMode
+                        ? 'var(--studio-accent)'
+                        : 'transparent',
+                      color: !workModeVisualPrefs.changeColorsWithMode
+                        ? 'var(--studio-accent-text)'
+                        : 'var(--studio-text-muted)',
+                    }}
+                  >
+                    Mantener tema global
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Behavior Presets (Modos de funcionamiento) */}
+              <div
+                className="p-4 rounded-xl border flex flex-col gap-3"
+                style={{
+                  backgroundColor: 'var(--studio-bg-card)',
+                  borderColor: 'var(--studio-border)',
+                }}
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--studio-text-muted)' }}>
+                    Modos de Funcionamiento (Presets Rápidos)
+                  </h4>
+                  <span className="text-[10px] font-mono" style={{ color: 'var(--studio-accent)' }}>
+                    Aplicación instantánea
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {WORK_MODE_BEHAVIOR_PRESETS.map((preset) => {
+                    const isSelected = workModeVisualPrefs.behaviorPreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeWorkModeVisualPrefs?.(
+                            applyWorkModeBehaviorPreset(
+                              preset.id as WorkModeVisualBehaviorPreset,
+                              workModeVisualPrefs.customModeColors,
+                              workModeVisualPrefs.panelSwitchBehavior
+                            )
+                          )
+                        }
+                        className="p-3 rounded-lg border text-left flex flex-col gap-1 transition-colors"
+                        style={{
+                          backgroundColor: isSelected
+                            ? 'var(--studio-accent-soft)'
+                            : 'var(--studio-bg-elevated)',
+                          borderColor: isSelected ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold">{preset.name}</span>
+                          {isSelected && <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--studio-accent)' }} />}
+                        </div>
+                        <p className="text-[11px] leading-snug" style={{ color: 'var(--studio-text-muted)' }}>
+                          {preset.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5 Granular Individual Checkboxes */}
+              <div
+                className="p-4 rounded-xl border flex flex-col gap-3"
+                style={{
+                  backgroundColor: 'var(--studio-bg-card)',
+                  borderColor: 'var(--studio-border)',
+                }}
+              >
+                <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--studio-text-muted)' }}>
+                  Personalización Detallada del Comportamiento
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  {(
+                    [
+                      {
+                        key: 'changeColorsWithMode',
+                        label: 'Cambiar colores según el modo activo',
+                        hint: 'Transiciona suavemente el color principal, botones activos e indicadores al cambiar de modo.',
+                      },
+                      {
+                        key: 'changeVisualElementsWithMode',
+                        label: 'Cambiar elementos visuales según el modo activo',
+                        hint: 'Muestra indicadores visuales, distintivos de estudio y resalte contextual del modo activo.',
+                      },
+                      {
+                        key: 'autoSwitchRecommendedPanels',
+                        label: 'Cambiar paneles recomendados automáticamente',
+                        hint: 'Enfoca y abre automáticamente los paneles clave de cada estudio al cambiar de modo.',
+                      },
+                      {
+                        key: 'showModeTips',
+                        label: 'Mostrar consejos específicos del modo',
+                        hint: 'Muestra sugerencias rápidas de flujo dentro del panel de Modo de Trabajo.',
+                      },
+                      {
+                        key: 'showModeQuickActions',
+                        label: 'Mostrar accesos rápidos específicos del modo',
+                        hint: 'Muestra botones directos a las herramientas principales del estudio seleccionado.',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const checked = Boolean(workModeVisualPrefs[opt.key]);
+                    return (
+                      <label
+                        key={opt.key}
+                        className="p-3 rounded-lg border flex items-start justify-between gap-3 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: 'var(--studio-bg-elevated)',
+                          borderColor: checked ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                      >
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-semibold text-xs">{opt.label}</span>
+                          <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
+                            {opt.hint}
+                          </span>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            onChangeWorkModeVisualPrefs?.({
+                              ...workModeVisualPrefs,
+                              [opt.key]: e.target.checked,
+                            })
+                          }
+                          style={{ accentColor: 'var(--studio-accent)' }}
+                          className="mt-0.5 shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {/* Panel behavior when switching project mode */}
+                <div
+                  className="pt-3 mt-1 border-t flex flex-col gap-2"
+                  style={{ borderColor: 'var(--studio-border)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold">Paneles al cambiar de modo de proyecto</span>
+                    <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
+                      Controla el aviso de Cambio de modo detectado
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
+                    {(
+                      [
+                        ['ask', 'Preguntar siempre', 'Muestra el diálogo al cambiar de modo'],
+                        ['keep', 'Conservar paneles', 'Mantiene los paneles actuales abiertos'],
+                        ['replace', 'Abrir recomendados', 'Cierra actuales y abre los del nuevo modo'],
+                      ] as const
+                    ).map(([optId, optTitle, optHint]) => {
+                      const active = (workModeVisualPrefs.panelSwitchBehavior || 'ask') === optId;
+                      return (
+                        <button
+                          key={optId}
+                          type="button"
+                          onClick={() =>
+                            onChangeWorkModeVisualPrefs?.({
+                              ...workModeVisualPrefs,
+                              panelSwitchBehavior: optId,
+                            })
+                          }
+                          className="p-2.5 rounded-lg border text-left flex flex-col gap-0.5 transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--studio-accent-soft)'
+                              : 'var(--studio-bg-elevated)',
+                            borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
+                          }}
+                        >
+                          <span className="font-semibold">{optTitle}</span>
+                          <span className="text-[10px]" style={{ color: 'var(--studio-text-muted)' }}>
+                            {optHint}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Mode Color Pickers */}
+              <div
+                className="p-4 rounded-xl border flex flex-col gap-3"
+                style={{
+                  backgroundColor: 'var(--studio-bg-card)',
+                  borderColor: 'var(--studio-border)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--studio-text-muted)' }}>
+                      Colores de Identidad por Modo
+                    </h4>
+                    <p className="text-[11px]" style={{ color: 'var(--studio-text-muted)' }}>
+                      Haz clic en el selector para personalizar el color de cada estudio o activa un modo para previsualizarlo al instante.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeWorkModeVisualPrefs?.({
+                        ...workModeVisualPrefs,
+                        customModeColors: { ...DEFAULT_WORK_MODE_COLORS },
+                      })
+                    }
+                    className="px-2.5 py-1 rounded border text-[11px] font-mono hover:bg-white/5"
+                    style={{ borderColor: 'var(--studio-border-strong)' }}
+                  >
+                    Colores de fábrica
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {WORK_MODE_ORDER.map((modeId) => {
+                    const def = WORK_MODES_REGISTRY[modeId];
+                    const modeColor = workModeVisualPrefs.customModeColors[modeId] || def.accentColor;
+                    const isCurrent = activeWorkMode === modeId;
+                    return (
+                      <div
+                        key={modeId}
+                        className="p-3 rounded-lg border flex flex-col gap-2 transition-colors"
+                        style={{
+                          backgroundColor: 'var(--studio-bg-elevated)',
+                          borderColor: isCurrent ? modeColor : 'var(--studio-border)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold truncate">{def.label}</div>
+                            <div className="text-[10px] truncate" style={{ color: 'var(--studio-text-muted)' }}>
+                              {def.badge}
+                            </div>
+                          </div>
+                          <input
+                            type="color"
+                            value={modeColor}
+                            onChange={(e) =>
+                              onChangeWorkModeVisualPrefs?.({
+                                ...workModeVisualPrefs,
+                                customModeColors: {
+                                  ...workModeVisualPrefs.customModeColors,
+                                  [modeId]: e.target.value,
+                                },
+                              })
+                            }
+                            aria-label={`Color para ${def.label}`}
+                            className="w-8 h-7 rounded cursor-pointer border bg-transparent shrink-0"
+                            style={{ borderColor: 'var(--studio-border-strong)' }}
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                          <span className="text-[10px] font-mono tabular-nums uppercase opacity-80">
+                            {modeColor}
+                          </span>
+                          {onChangeWorkMode && (
+                            <button
+                              type="button"
+                              onClick={() => onChangeWorkMode(modeId)}
+                              className="px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors whitespace-nowrap"
+                              style={{
+                                backgroundColor: isCurrent ? modeColor : 'var(--studio-bg-card)',
+                                borderColor: isCurrent ? modeColor : 'var(--studio-border-strong)',
+                                color: isCurrent ? '#ffffff' : 'var(--studio-text)',
+                              }}
+                            >
+                              {isCurrent ? 'Modo Activo' : 'Activar'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

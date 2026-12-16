@@ -49,12 +49,12 @@ import {
   trimSpritesheetCellToSilhouette,
   updateSpritesheetCellRect,
   updateSpritesheetDivider,
-} from '../utils/dummieReferenceEngine';
+} from '../utils/referenceAnalysisEngine';
 
 export interface SpritesheetPrepEditorProps {
   session: ImportedReferenceSession;
   onChangeSession: (next: ImportedReferenceSession) => void;
-  onConfirmSprites: () => void;
+  onConfirmSprites: (updatedSession?: ImportedReferenceSession) => void;
   onNotify?: (msg: string) => void;
   expanded?: boolean;
 }
@@ -589,14 +589,15 @@ export const SpritesheetPrepEditor: React.FC<SpritesheetPrepEditorProps> = ({
       manualGrid,
       session.sourceName
     );
-    onChangeSession({
+    const updatedSession: ImportedReferenceSession = {
       ...session,
       mode: 'spritesheet',
       spritesheetGrid: manualGrid,
       frames: extracted,
-    });
-    onConfirmSprites();
-    onNotify?.(`${extracted.length} sprites confirmados y listos para analizar.`);
+    };
+    onChangeSession(updatedSession);
+    onConfirmSprites(updatedSession);
+    onNotify?.(`${extracted.length} sprites confirmados y listos para usar.`);
   };
 
   const showDividers =
@@ -1611,7 +1612,7 @@ export const SpritesheetPrepEditor: React.FC<SpritesheetPrepEditorProps> = ({
         }}
       >
         <Maximize2 className="w-3.5 h-3.5" />
-        <span>Confirmar Sprites ({keptCells.length}) y Pasar a Análisis</span>
+        <span>Confirmar Sprites ({keptCells.length}) y Enviar a Referencia</span>
       </button>
     </div>
   );

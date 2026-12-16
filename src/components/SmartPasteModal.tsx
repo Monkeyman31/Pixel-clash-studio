@@ -149,7 +149,7 @@ export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
         if (e.target === e.currentTarget) onCancel();
       }}
     >
-      <div className="w-full max-w-2xl rounded-lg border border-slate-700/80 bg-[#12161f] text-slate-100 shadow-2xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-lg border border-slate-700/80 bg-[#12161f] text-slate-100 shadow-2xl overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800 bg-[#0d1017]">
           <div className="flex items-center gap-2.5">
@@ -169,7 +169,7 @@ export const SmartPasteModal: React.FC<SmartPasteModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 flex-1 overflow-y-auto">
           {/* Preview + Metadata Strip */}
           <div className="flex flex-col sm:flex-row gap-4 items-center sm:items-stretch border border-slate-800 bg-[#0d1017] rounded-md p-3">
             <div className="w-32 h-24 shrink-0 rounded border border-slate-700/70 canvas-checkerboard flex items-center justify-center overflow-hidden p-1">

@@ -601,23 +601,35 @@ export const FxMorphologyDeformersPanel: React.FC<FxMorphologyDeformersPanelProp
         </div>
       </div>
 
-      {/* SECTION B: 9 DEFORMERS */}
+      {/* SECTION B: DEFORMADORES COMPLETOS + ROTACIÓN 3D + MODO ORGÁNICO */}
       <div className="p-3 rounded-xl border border-purple-500/35 bg-[#121726] flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Waves className="w-4 h-4 text-purple-300" />
             <div>
-              <h3 className="text-xs font-bold text-slate-100">Deformadores FX (9 Modificadores Visuales)</h3>
+              <h3 className="text-xs font-bold text-slate-100">Deformadores FX, Desgaste y Rotación 3D</h3>
               <p className="text-[10px] text-slate-400">
-                Ondulación, curvatura, torsión, ruido, turbulencia, distorsión, vórtice, expansión y contracción en tiempo real.
+                Curvatura, ondulación, torcedura, ruptura, ruido, erosión, desgaste, vórtice, rotación 3D y modo orgánico.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => onChangeDeformers({ ...deformers, organicMode: !deformers.organicMode, enabled: true })}
+              className={`px-2.5 py-1 rounded border text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                deformers.organicMode
+                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                  : 'bg-[#1a2135] border-[#2d3957] text-slate-400'
+              }`}
+              title="Suaviza bordes y crea flujo orgánico para Fuego, Humo, Energía, Plasma y Agua"
+            >
+              Modo Orgánico: {deformers.organicMode ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
               onClick={() => onChangeDeformers({ ...deformers, enabled: !deformers.enabled })}
-              className={`px-2.5 py-1 rounded border text-[10px] font-bold cursor-pointer ${
+              className={`px-2.5 py-1 rounded border text-[10px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                 deformers.enabled
                   ? 'bg-purple-500/25 border-purple-400 text-purple-100'
                   : 'bg-[#1a2135] border-[#2d3957] text-slate-400'
@@ -628,7 +640,7 @@ export const FxMorphologyDeformersPanel: React.FC<FxMorphologyDeformersPanelProp
             <button
               type="button"
               onClick={() => onChangeDeformers(DEFAULT_FX_DEFORMERS)}
-              className="px-2 py-1 rounded border border-[#2d3957] bg-[#181f32] hover:bg-[#212b45] text-[10px] text-slate-300 flex items-center gap-1 cursor-pointer"
+              className="px-2 py-1 rounded border border-[#2d3957] bg-[#181f32] hover:bg-[#212b45] text-[10px] text-slate-300 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset</span>
@@ -637,14 +649,20 @@ export const FxMorphologyDeformersPanel: React.FC<FxMorphologyDeformersPanelProp
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <StudioSlider label="Ondulación" value={deformers.wave} min={0} max={100} variant="compact"
-            unit="%" onChange={(v) => updD('wave', v)} />
           <StudioSlider label="Curvatura" value={deformers.curvature} min={-100} max={100} variant="compact"
             unit="%" onChange={(v) => updD('curvature', v)} />
-          <StudioSlider label="Torsión" value={deformers.twist} min={-100} max={100} variant="compact"
+          <StudioSlider label="Ondulación" value={deformers.wave} min={0} max={100} variant="compact"
+            unit="%" onChange={(v) => updD('wave', v)} />
+          <StudioSlider label="Torcedura" value={deformers.twist} min={-100} max={100} variant="compact"
             unit="%" onChange={(v) => updD('twist', v)} />
+          <StudioSlider label="Ruptura" value={deformers.rupture} min={0} max={100} variant="compact"
+            unit="%" onChange={(v) => updD('rupture', v)} />
           <StudioSlider label="Ruido" value={deformers.noise} min={0} max={100} variant="compact"
             unit="%" onChange={(v) => updD('noise', v)} />
+          <StudioSlider label="Erosión" value={deformers.erosion} min={0} max={100} variant="compact"
+            unit="%" onChange={(v) => updD('erosion', v)} />
+          <StudioSlider label="Desgaste" value={deformers.wear} min={0} max={100} variant="compact"
+            unit="%" onChange={(v) => updD('wear', v)} />
           <StudioSlider label="Turbulencia" value={deformers.turbulence} min={0} max={100} variant="compact"
             unit="%" onChange={(v) => updD('turbulence', v)} />
           <StudioSlider label="Distorsión" value={deformers.distortion} min={0} max={100} variant="compact"
@@ -655,13 +673,56 @@ export const FxMorphologyDeformersPanel: React.FC<FxMorphologyDeformersPanelProp
             unit="%" onChange={(v) => updD('expansion', v)} />
           <StudioSlider label="Contracción" value={deformers.contraction} min={0} max={100} variant="compact"
             unit="%" onChange={(v) => updD('contraction', v)} />
+          <StudioSlider label="Vibración" value={deformers.vibration} min={0} max={100} variant="compact"
+            unit="%" onChange={(v) => updD('vibration', v)} />
         </div>
 
-        {/* SECTION C: VELOCIDAD VISUAL */}
+        {/* ROTACIÓN 3D (X / Y / Z) */}
         <div className="p-2.5 rounded-lg border border-[#263250] bg-[#0e1320] flex flex-col gap-2">
-          <span className="text-[10px] font-mono uppercase text-cyan-300 font-semibold">
-            Velocidad Visual (Movimiento Estilizado No Físico)
+          <span className="text-[10px] font-mono uppercase text-amber-300 font-semibold">
+            Rotación 3D (Perspectiva X / Y / Z)
           </span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <StudioSlider label="Rotación X" value={deformers.rotX} min={-180} max={180} variant="compact"
+              unit="°" onChange={(v) => updD('rotX', v)} />
+            <StudioSlider label="Rotación Y" value={deformers.rotY} min={-180} max={180} variant="compact"
+              unit="°" onChange={(v) => updD('rotY', v)} />
+            <StudioSlider label="Rotación Z" value={deformers.rotZ} min={-180} max={180} variant="compact"
+              unit="°" onChange={(v) => updD('rotZ', v)} />
+          </div>
+        </div>
+
+        {/* SECTION C: DIRECCIÓN & VELOCIDAD VISUAL */}
+        <div className="p-2.5 rounded-lg border border-[#263250] bg-[#0e1320] flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase text-cyan-300 font-semibold">
+              Control de Dirección y Velocidad Visual
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'vertical', label: 'Vertical' },
+                  { id: 'horizontal', label: 'Horizontal' },
+                  { id: 'radial', label: 'Radial' },
+                  { id: 'spiral', label: 'Espiral' },
+                  { id: 'free', label: 'Libre' },
+                ] as const
+              ).map((dm) => (
+                <button
+                  key={dm.id}
+                  type="button"
+                  onClick={() => updD('directionMode', dm.id)}
+                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
+                    deformers.directionMode === dm.id
+                      ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                      : 'bg-[#141a2b] border-[#2a3450] text-slate-400'
+                  }`}
+                >
+                  {dm.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <StudioSlider label="Velocidad" value={deformers.visualSpeed} min={10} max={250} variant="compact"
             unit="%" onChange={(v) => updD('visualSpeed', v)} />
@@ -669,7 +730,7 @@ export const FxMorphologyDeformersPanel: React.FC<FxMorphologyDeformersPanelProp
             unit="%" onChange={(v) => updD('agitation', v)} />
             <StudioSlider label="Intensidad" value={deformers.intensity} min={0} max={150} variant="compact"
             unit="%" onChange={(v) => updD('intensity', v)} />
-            <StudioSlider label="Dirección" value={deformers.directionDeg} min={0} max={360} variant="compact"
+            <StudioSlider label="Ángulo Libre" value={deformers.directionDeg} min={0} max={360} variant="compact"
             unit="°" onChange={(v) => updD('directionDeg', v)} />
             <StudioSlider label="Flujo" value={deformers.flow} min={0} max={100} variant="compact"
             unit="%" onChange={(v) => updD('flow', v)} />

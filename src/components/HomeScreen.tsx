@@ -134,22 +134,20 @@ function getFormatMeta(entry: RecentProjectEntry): { label: string; color: strin
   }
 }
 
-  const QUICK_TEMPLATE_CARDS: {
+const QUICK_TEMPLATE_CARDS: {
   category: Exclude<NewProjectTemplateCategory, 'Todas'>;
   workMode: ProjectWorkMode;
   title: string;
   defaultSize: string;
   subtitle: string;
+  accentColor: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { category: 'Personaje', workMode: 'fighter', title: 'Fighter', defaultSize: '32..256 px', subtitle: 'Sprites de lucha y RPG', icon: Gamepad2 },
-  { category: 'Stage', workMode: 'stage', title: 'Stage', defaultSize: '640..2560 px', subtitle: 'Escenarios multi-capa', icon: Monitor },
-  { category: 'HUD', workMode: 'hud_ui', title: 'HUD', defaultSize: 'Barras / UI', subtitle: 'Vida, energía, timer', icon: LayoutPanelTop },
-  { category: 'FX', workMode: 'fx', title: 'FX', defaultSize: 'Animado / Sheet', subtitle: 'Auras, partículas, VFX', icon: Flame },
-  { category: 'Portrait', workMode: 'portrait', title: 'Portrait', defaultSize: 'VN / FG / RPG', subtitle: 'Retratos y diálogos', icon: UserSquare2 },
-  { category: 'Cutscene', workMode: 'cutscene', title: 'Cutscene', defaultSize: 'Viñeta / 16:9', subtitle: 'Splash y cinemáticas', icon: Film },
-  { category: 'Tileset', workMode: 'tileset', title: 'Tileset', defaultSize: '256×256+', subtitle: 'Tiles y autotiles', icon: Grid },
-  { category: 'Personalizado', workMode: 'custom', title: 'Personalizado', defaultSize: 'Sin límites', subtitle: 'Cualquier resolución', icon: Sliders },
+  { category: 'Personaje', workMode: 'fighter', title: 'Fighter Studio', defaultSize: '32..256 px', subtitle: 'Luchadores, retratos y cut-ins', accentColor: '#ef4444', icon: Swords },
+  { category: 'Stage', workMode: 'stage', title: 'Stage Studio', defaultSize: '640..2560 px', subtitle: 'Escenarios, tilesets y props 2.5D', accentColor: '#10b981', icon: Monitor },
+  { category: 'Animation', workMode: 'animation', title: 'Animation Studio', defaultSize: 'Anim / Cutscene', subtitle: 'Timeline, storyboard y escenas', accentColor: '#3b82f6', icon: Film },
+  { category: 'FX', workMode: 'fx', title: 'FX Studio', defaultSize: 'Animado / Sheet', subtitle: 'Auras, impactos y partículas', accentColor: '#a855f7', icon: Flame },
+  { category: 'Personalizado', workMode: 'custom', title: 'Personalizado', defaultSize: 'HUD / Libre', subtitle: 'Combinación libre y resolución abierta', accentColor: '#f59e0b', icon: Sliders },
 ];
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -895,7 +893,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
                   {QUICK_TEMPLATE_CARDS.map((tpl) => {
                     const Icon = tpl.icon;
                     const active = selectedQuickMode === tpl.workMode;
@@ -907,13 +905,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           setSelectedQuickMode(tpl.workMode);
                         }}
                         onDoubleClick={() => onNewProject(tpl.category, currentProfileId)}
-                        className={`p-2.5 rounded-lg border text-left transition-colors flex flex-col justify-between gap-1.5 cursor-pointer group ${
+                        className={`p-3 rounded-lg border text-left transition-colors flex flex-col justify-between gap-2 cursor-pointer group ${
                           active
-                            ? 'border-amber-400 bg-[#192036]'
-                            : 'border-[#22293e] bg-[#111522] hover:border-amber-400/60 hover:bg-[#161c2e]'
+                            ? 'bg-[#192036]'
+                            : 'border-[#22293e] bg-[#111522] hover:bg-[#161c2e]'
                         }`}
+                        style={{
+                          borderColor: active ? tpl.accentColor : undefined,
+                        }}
                       >
-                        <Icon className="w-4 h-4 text-amber-400 group-hover:scale-105 transition-transform" />
+                        <div className="flex items-center justify-between gap-2">
+                          <span style={{ color: tpl.accentColor }}>
+                            <Icon className="w-4 h-4 group-hover:scale-105 transition-transform" />
+                          </span>
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: tpl.accentColor }}
+                          />
+                        </div>
                         <div className="space-y-0.5">
                           <div className="text-xs font-bold text-slate-100 truncate">
                             {tpl.title}

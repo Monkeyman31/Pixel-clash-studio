@@ -67,7 +67,7 @@ export const SmartDeleteModal: React.FC<SmartDeleteModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-md max-h-[92vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col"
         style={{
           backgroundColor: 'var(--studio-bg-panel)',
           borderColor: 'var(--studio-border-strong)',

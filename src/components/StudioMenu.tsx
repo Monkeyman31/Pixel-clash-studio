@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Pin, PinOff } from 'lucide-react';
 import { STUDIO_Z } from './StudioTopLayer';
 
 export const STUDIO_MENU_PORTAL_ATTR = 'data-studio-menu-portal';
@@ -285,6 +285,18 @@ export const StudioVerticalSubMenu: React.FC<StudioVerticalSubMenuProps> = ({
     });
   };
 
+  const handleTogglePin = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    clearTimers();
+    setPinned((prev) => {
+      const next = !prev;
+      if (next) {
+        setOpen(true);
+      }
+      return next;
+    });
+  };
+
   return (
     <div
       ref={containerRef}
@@ -294,11 +306,8 @@ export const StudioVerticalSubMenu: React.FC<StudioVerticalSubMenuProps> = ({
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
     >
-      <button
-        type="button"
-        onClick={handleClickToggle}
-        aria-expanded={open}
-        className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 transition-colors text-left cursor-pointer ${
+      <div
+        className={`w-full flex items-center transition-colors ${
           open
             ? 'bg-amber-400/12 text-amber-200 font-semibold rounded-t-lg'
             : accent
@@ -306,23 +315,43 @@ export const StudioVerticalSubMenu: React.FC<StudioVerticalSubMenuProps> = ({
             : 'text-slate-200 hover:bg-[#20273a]'
         }`}
       >
-        <span className="flex items-center gap-2 min-w-0 truncate">
-          {icon}
-          <span className="truncate">{label}</span>
-        </span>
-        <span className="flex items-center gap-1.5 shrink-0">
-          {badge && (
-            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
-              {badge}
-            </span>
-          )}
-          {open ? (
-            <ChevronDown className="w-3.5 h-3.5 text-amber-400 shrink-0 transition-transform" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform" />
-          )}
-        </span>
-      </button>
+        <button
+          type="button"
+          onClick={handleClickToggle}
+          aria-expanded={open}
+          className="flex-1 min-w-0 px-3 py-1.5 flex items-center justify-between gap-2 text-left cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0 truncate">
+            {icon}
+            <span className="truncate">{label}</span>
+          </span>
+          <span className="flex items-center gap-1.5 shrink-0">
+            {badge && (
+              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+                {badge}
+              </span>
+            )}
+            {open ? (
+              <ChevronDown className="w-3.5 h-3.5 text-amber-400 shrink-0 transition-transform" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform" />
+            )}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={handleTogglePin}
+          aria-pressed={pinned}
+          title={pinned ? 'Desfijar submenú' : 'Fijar submenú abierto'}
+          className={`mr-1.5 p-1 rounded border transition-colors shrink-0 cursor-pointer ${
+            pinned
+              ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
+              : 'border-transparent text-slate-500 hover:text-slate-200 hover:bg-white/10'
+          }`}
+        >
+          {pinned ? <Pin className="w-3 h-3" /> : <PinOff className="w-3 h-3" />}
+        </button>
+      </div>
 
       {open && (
         <div

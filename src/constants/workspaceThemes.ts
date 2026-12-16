@@ -8,10 +8,7 @@ export type RightPanelId =
   | 'colorwheel'
   | 'symmetry'
   | 'ai'
-  | 'dummie'
   | 'ref_analysis'
-  | 'motion_transfer'
-  | 'inbetweens'
   | 'references'
   | 'filters'
   | 'library'
@@ -77,10 +74,7 @@ export const PANEL_REGISTRY: PanelRegistryMeta[] = [
   { id: 'textures', title: 'Texturas Pixel', shortLabel: 'Texturas', category: 'Dibujo y Color', defaultVisible: false, defaultExpanded: true, defaultDock: 'right-mini', description: 'Patrones procedurales, tramas dither y rellenos de superficie.' },
   { id: 'materials', title: 'Materiales & Sombras', shortLabel: 'Material', category: 'Dibujo y Color', defaultVisible: false, defaultExpanded: true, defaultDock: 'right-mini', description: 'Ramps de piel, tela, metal, energía y oro listos para sombreado.' },
   { id: 'ai', title: 'FX Lab', shortLabel: 'FX Lab', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Acceso directo a FX Lab. Panel limpio preparado para nueva arquitectura.' },
-  { id: 'dummie', title: 'Dummie 2.5D & Poses', shortLabel: 'Dummie', category: 'Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 280, minHeight: 360, description: 'Maniquí digital 2.5D (3/4, volúmenes, escorzo, referencias de movimiento y transferencia de poses).' },
-  { id: 'ref_analysis', title: 'Análisis de Referencias', shortLabel: 'RefLab', category: 'Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Interpretación anatómica, masa corporal, centro de gravedad, dirección, silueta, perspectiva, modo boceto y generación de Dummie.' },
-  { id: 'motion_transfer', title: 'Transferencia de Movimiento', shortLabel: 'Motion', category: 'Animación', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Copia animaciones GIF/WebP/Sheet/PNG sobre tu personaje existente vía Dummie (Libre, Adaptada, Exacta) sin sobrescribir originales.' },
-  { id: 'inbetweens', title: 'Inbetweens Pro', shortLabel: 'Inbetw', category: 'Animación', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 380, description: 'Generador profesional de frames intermedios entre Pose A y Pose B con curvas de velocidad, aceleración, rebote y peso editables.' },
+  { id: 'ref_analysis', title: 'Importador de Referencias', shortLabel: 'RefLab', category: 'Referencias', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', minWidth: 290, minHeight: 360, description: 'Importación directa de GIF/WebP, spritesheets, imágenes y secuencias hacia Capas de Referencia editables en línea de tiempo.' },
   { id: 'references', title: 'Referencias Visuales', shortLabel: 'Ref', category: 'Referencias', defaultVisible: true, defaultExpanded: true, defaultDock: 'right-mini', description: 'Tablero infinito de imágenes guía con grupos, opacidad y mezcla.' },
   { id: 'filters', title: 'Filtros & Capas de Ajuste', shortLabel: 'Filtros', category: 'Dibujo y Color', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Tono, saturación, brillo, GameBoy y outline automático.' },
   { id: 'library', title: 'Biblioteca / Activos (Assets)', shortLabel: 'Assets', category: 'Producción', defaultVisible: true, defaultExpanded: false, defaultDock: 'right-mini', description: 'Stamps, props reutilizables y uploads del usuario.' },
@@ -380,7 +374,7 @@ export const DEFAULT_MINI_ZONES: MiniZoneConfig[] = [
     color: '#38bdf8',
     collapsed: false,
     order: 0,
-    panelIds: ['dummie', 'ref_analysis', 'references'],
+    panelIds: ['ref_analysis', 'references'],
     parentZoneId: null,
     defaultCategories: ['Referencias'],
   },
@@ -390,7 +384,7 @@ export const DEFAULT_MINI_ZONES: MiniZoneConfig[] = [
     color: '#34d399',
     collapsed: false,
     order: 1,
-    panelIds: ['timeline', 'animation', 'keyframes', 'motion_transfer', 'inbetweens', 'combat', 'preview'],
+    panelIds: ['timeline', 'animation', 'keyframes', 'combat', 'preview'],
     parentZoneId: null,
     defaultCategories: ['Animación'],
   },
@@ -595,7 +589,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         filters: { dock: 'right-mini', expanded: true, visible: true },
         library: { dock: 'right-mini', expanded: true, visible: true },
         ai: { dock: 'right-mini', expanded: false, visible: true },
-        dummie: { dock: 'right-mini', expanded: false, visible: true },
+        ref_analysis: { dock: 'right-mini', expanded: false, visible: true },
         combat: { dock: 'right-mini', expanded: false, visible: true },
         stage: { dock: 'right-mini', expanded: false, visible: false },
         timeline: { dock: 'bottom', expanded: true, visible: true },
@@ -622,7 +616,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
         properties: { dock: 'right-main', expanded: true, visible: true },
         history: { dock: 'right-main', expanded: true, visible: true },
         references: { dock: 'left-mini', expanded: true, visible: true },
-        dummie: { dock: 'right-mini', expanded: true, visible: true },
+        ref_analysis: { dock: 'right-mini', expanded: false, visible: true },
         brushes: { dock: 'left-mini', expanded: true, visible: true },
         colorwheel: { dock: 'right-mini', expanded: true, visible: true },
         timeline: { dock: 'bottom', expanded: true, visible: true },
@@ -670,7 +664,7 @@ export const WORKSPACE_TEMPLATES: WorkspaceTemplate[] = [
       leftMainWidth: 312,
       rightPanels: mapPanelsWithOverrides({
         references: { dock: 'left-main', expanded: true, visible: true },
-        dummie: { dock: 'left-mini', expanded: true, visible: true },
+        ref_analysis: { dock: 'left-mini', expanded: true, visible: true },
         palette: { dock: 'left-main', expanded: true, visible: true },
         materials: { dock: 'left-mini', expanded: true, visible: true },
         brushes: { dock: 'left-mini', expanded: true, visible: true },

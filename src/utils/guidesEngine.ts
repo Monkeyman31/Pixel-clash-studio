@@ -1446,6 +1446,7 @@ export function snapPointToPerspective(
 }
 
 export function isGuideVisibleInGroups(guide: CanvasGuide, config: GuidesConfig): boolean {
+  if (guide.visible === false) return false;
   if (!guide.groupId || !config.groups || config.groups.length === 0) return true;
   const grp = config.groups.find((g) => g.id === guide.groupId);
   return grp ? grp.visible : true;

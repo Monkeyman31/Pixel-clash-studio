@@ -9,6 +9,7 @@ export interface SpineExportOptions {
   includeHitboxSlots: boolean;
   trackBoneMotion: boolean;
   spineVersion?: string;
+  excludeReferences?: boolean;
 }
 
 export interface SpineExportSummary {
@@ -400,11 +401,13 @@ export async function exportSpineBundleZip(
     return out;
   };
 
+  const excludeRefs = options.excludeReferences ?? true;
   for (let fIdx = 0; fIdx < project.frames.length; fIdx++) {
     const frame = project.frames[fIdx];
     if (splitLayers) {
       for (let lIdx = 0; lIdx < frame.layers.length; lIdx++) {
         const layer = frame.layers[lIdx];
+        if (excludeRefs && layer.layerType === 'reference') continue;
         const refLayer = firstFrame.layers[lIdx] || layer;
         const baseLayerName = sanitizeSpineName(refLayer.name, `layer_${lIdx + 1}`);
         const regionName = `${baseLayerName}_f${fIdx}`;
@@ -433,7 +436,15 @@ export async function exportSpineBundleZip(
       }
     } else {
       const regionName = `sprite_composite_f${fIdx}`;
-      const scaled = frameToCanvas(frame, project.width, project.height, options.scale);
+      const scaled = frameToCanvas(
+        frame,
+        project.width,
+        project.height,
+        options.scale,
+        true,
+        project.layerGroups || [],
+        excludeRefs
+      );
       const dataUrl = scaled.toDataURL('image/png');
       const b64 = dataUrl.split(',')[1];
       if (b64 && imgFolder) {

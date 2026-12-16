@@ -79,6 +79,7 @@ import { ExportModalTab } from './ExportModal';
 import {
   PANEL_REGISTRY,
   PanelCollapseDisplayMode,
+  PanelRegistryMeta,
   RightPanelId,
   WORKSPACE_TEMPLATES,
   WorkspaceLayoutConfig,
@@ -157,7 +158,9 @@ interface MenuBarProps {
   canRedo: boolean;
   onClearFrame: () => void;
   onAddLayer: () => void;
+  onAddReferenceLayer?: () => void;
   onAddGroup?: () => void;
+  onAddReferenceGroup?: () => void;
   onDuplicateActiveLayer?: () => void;
   onAddFrame: () => void;
   onDuplicateFrame: () => void;
@@ -180,7 +183,7 @@ interface MenuBarProps {
   onToggleClipOutsideCanvas?: () => void;
   onOpenShortcuts: () => void;
   onOpenSpriteSheetTemplate?: () => void;
-  onOpenLayoutModal?: (tab?: 'layout' | 'style' | 'selections' | 'minipreview') => void;
+  onOpenLayoutModal?: (tab?: 'layout' | 'style' | 'selections' | 'minipreview' | 'workmodes') => void;
   onTriggerZoomAction?: (type: 'in' | 'out' | 'fit' | 'percent', percent?: number) => void;
   showOptionsBar?: boolean;
   onToggleOptionsBar?: () => void;
@@ -263,6 +266,18 @@ interface MenuBarProps {
 // Strictly vertical submenu alias (zero horizontal flyouts, preserves main menu structure)
 const SubMenu = StudioVerticalSubMenu;
 
+interface MenuPinContextValue {
+  pinnedMenu: string | null;
+  onTogglePinMenu: (id: string) => void;
+  onCloseAllMenus: () => void;
+}
+
+const MenuPinContext = React.createContext<MenuPinContextValue>({
+  pinnedMenu: null,
+  onTogglePinMenu: () => {},
+  onCloseAllMenus: () => {},
+});
+
 interface TopMenuGroupProps {
   id: string;
   label: string;
@@ -285,6 +300,9 @@ const TopMenuGroup: React.FC<TopMenuGroupProps> = ({
   children,
 }) => {
   const triggerRef = useRef<HTMLDivElement>(null);
+  const { pinnedMenu, onTogglePinMenu, onCloseAllMenus } = React.useContext(MenuPinContext);
+  const isPinned = pinnedMenu === id;
+
   return (
     <div ref={triggerRef} className="relative" onMouseEnter={() => onHover(id)}>
       <button type="button" onClick={() => onToggle(id)} className={btnClass}>
@@ -295,6 +313,41 @@ const TopMenuGroup: React.FC<TopMenuGroupProps> = ({
         anchorRef={triggerRef}
         widthClass={widthClass}
       >
+        <div className="sticky top-0 z-10 px-2 py-1 mb-0.5 border-b border-[#252d44] bg-[#111522] flex items-center justify-between gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePinMenu(id);
+            }}
+            aria-pressed={isPinned}
+            className={`flex-1 flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+              isPinned
+                ? 'bg-amber-400/20 text-amber-200 border border-amber-400/50'
+                : 'text-slate-300 hover:bg-[#1e2538] border border-transparent'
+            }`}
+          >
+            {isPinned ? (
+              <Pin className="w-3 h-3 text-amber-300 shrink-0" />
+            ) : (
+              <PinOff className="w-3 h-3 text-slate-400 shrink-0" />
+            )}
+            <span>{isPinned ? 'Menú Fijo (Desfijar)' : 'Mantener Menú Abierto'}</span>
+          </button>
+          {isPinned && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCloseAllMenus();
+              }}
+              title="Cerrar menú"
+              className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#222a40] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
         {children}
       </StudioDropdownPortal>
     </div>
@@ -337,7 +390,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   canRedo,
   onClearFrame,
   onAddLayer,
+  onAddReferenceLayer,
   onAddGroup,
+  onAddReferenceGroup,
   onDuplicateActiveLayer,
   onAddFrame,
   onDuplicateFrame,
@@ -424,6 +479,9 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 }) => {
   const activeWorkModeDef = WORK_MODES_REGISTRY[workMode] || WORK_MODES_REGISTRY.fighter;
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
+  const [pinnedMenu, setPinnedMenu] = useState<string | null>(null);
+  const pinnedMenuRef = useRef<string | null>(null);
+  pinnedMenuRef.current = pinnedMenu;
   const [recentSearchQuery, setRecentSearchQuery] = useState<string>('');
   const menuBarRef = useRef<HTMLDivElement>(null);
 
@@ -444,6 +502,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
+      if (pinnedMenuRef.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest(`[${STUDIO_MENU_PORTAL_ATTR}]`)) {
         return;
@@ -453,7 +512,10 @@ export const MenuBar: React.FC<MenuBarProps> = ({
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveMenu(null);
+      if (e.key === 'Escape') {
+        setActiveMenu(null);
+        setPinnedMenu(null);
+      }
     };
     window.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleKeyDown);
@@ -464,10 +526,18 @@ export const MenuBar: React.FC<MenuBarProps> = ({
   }, []);
 
   const handleMenuClick = (menu: string) => {
-    setActiveMenu((prev) => (prev === menu ? null : menu));
+    setActiveMenu((prev) => {
+      if (prev === menu) {
+        setPinnedMenu(null);
+        return null;
+      }
+      setPinnedMenu(null);
+      return menu;
+    });
   };
 
   const handleMenuHover = (menu: string) => {
+    if (pinnedMenuRef.current) return;
     if (activeMenu && activeMenu !== menu) {
       setActiveMenu(menu);
     }
@@ -475,7 +545,19 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
   const handleItemClick = (action: () => void) => {
     action();
+    if (!pinnedMenuRef.current) {
+      setActiveMenu(null);
+    }
+  };
+
+  const handleTogglePinMenu = (menuId: string) => {
+    setPinnedMenu((prev) => (prev === menuId ? null : menuId));
+    setActiveMenu(menuId);
+  };
+
+  const handleCloseAllMenus = () => {
     setActiveMenu(null);
+    setPinnedMenu(null);
   };
 
   const menuBtnClass = (id: string) =>
@@ -489,23 +571,46 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     (f) => f?.isFloating
   ).length;
 
-  const visiblePanelsList = (workspaceLayout?.rightPanels || []).filter((p) => {
-    const meta = PANEL_REGISTRY.find((m) => m.id === p.id);
+  const savedPanelsById = new Map(
+    (workspaceLayout?.rightPanels || []).map((p) => [p.id, p])
+  );
+
+  // Global panel visibility: ALWAYS expose 100% of PANEL_REGISTRY panels and mini panels
+  // regardless of active ProjectWorkMode or layout filtering.
+  const visiblePanelsList: WorkspaceLayoutConfig['rightPanels'] = PANEL_REGISTRY.map((meta) => {
+    const saved = savedPanelsById.get(meta.id);
     return (
-      !meta?.requiresTotalFreedom ||
-      workspaceLayout?.uiEditMode ||
-      workspaceLayout?.totalFreedomMode
+      saved || {
+        id: meta.id,
+        title: meta.title,
+        visible: meta.defaultVisible,
+        expanded: meta.defaultExpanded,
+        dock: meta.defaultDock,
+      }
     );
   });
 
-  const panelGroups: { label: string; ids: RightPanelId[] }[] = [
-    { label: 'Dibujo y Color', ids: ['colorwheel', 'brushes', 'symmetry', 'filters'] },
-    { label: 'Capas y Escena', ids: ['layers', 'properties', 'references', 'dummie', 'library'] },
-    { label: 'Animación y FX', ids: ['timeline', 'combat', 'workmode', 'ai', 'toolbar', 'topbar'] },
+  const recommendedPanelSet = new Set<string>(activeWorkModeDef.recommendedPanels || []);
+
+  const PANEL_CATEGORY_ORDER: PanelRegistryMeta['category'][] = [
+    'Core',
+    'Dibujo y Color',
+    'Animación',
+    'Referencias',
+    'Producción',
+    'Sistema',
   ];
+
+  const panelGroups: { label: string; ids: RightPanelId[] }[] = PANEL_CATEGORY_ORDER.map(
+    (category) => ({
+      label: category,
+      ids: PANEL_REGISTRY.filter((m) => m.category === category).map((m) => m.id),
+    })
+  );
 
   const renderPanelToggleRow = (p: WorkspaceLayoutConfig['rightPanels'][number]) => {
     const isMini = p.dock === 'left-mini' || p.dock === 'right-mini';
+    const isRecommended = recommendedPanelSet.has(p.id);
     return (
       <div
         key={p.id}
@@ -515,6 +620,11 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           type="button"
           onClick={() => onTogglePanelVisible?.(p.id)}
           className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer"
+          title={
+            isRecommended
+              ? `${p.title} (Sugerido para ${activeWorkModeDef.shortLabel})`
+              : p.title
+          }
         >
           {p.visible ? (
             <Eye className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -524,15 +634,23 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           <span className={`truncate ${p.visible ? 'text-slate-200' : 'text-slate-500'}`}>
             {p.title}
           </span>
+          {isRecommended && (
+            <span
+              className="text-[9px] text-amber-400 shrink-0"
+              title={`Sugerido en ${activeWorkModeDef.label}`}
+            >
+              ★
+            </span>
+          )}
         </button>
 
-        {onTogglePanelMini && p.visible && (
+        {onTogglePanelMini && (
           <button
             type="button"
             onClick={() => onTogglePanelMini(p.id)}
             title={isMini ? 'Expandir a panel principal' : 'Convertir en minipanel lateral'}
             className={`px-1.5 py-0.5 rounded text-[9px] font-mono border flex items-center gap-1 shrink-0 cursor-pointer ${
-              isMini
+              isMini && p.visible
                 ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
                 : 'bg-[#1b2030] border-[#2b344d] text-slate-400 hover:text-white'
             }`}
@@ -554,7 +672,56 @@ export const MenuBar: React.FC<MenuBarProps> = ({
     );
   };
 
+  const renderMiniPanelToggleRow = (p: WorkspaceLayoutConfig['rightPanels'][number]) => {
+    const isMini = p.dock === 'left-mini' || p.dock === 'right-mini';
+    const isActiveMini = p.visible && isMini;
+    const isRecommended = recommendedPanelSet.has(p.id);
+    return (
+      <button
+        key={`mini-${p.id}`}
+        type="button"
+        onClick={() => {
+          if (isMini) {
+            onTogglePanelVisible?.(p.id);
+          } else {
+            onTogglePanelMini?.(p.id);
+          }
+        }}
+        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[#20273a] transition-colors text-left rounded cursor-pointer"
+        title={
+          isRecommended
+            ? `${p.title} (Sugerido para ${activeWorkModeDef.shortLabel})`
+            : p.title
+        }
+      >
+        <span className="flex items-center gap-2 min-w-0 truncate">
+          <span
+            className={`w-1.5 h-1.5 rounded-[2px] shrink-0 ${
+              isActiveMini ? 'bg-sky-400' : p.visible ? 'bg-emerald-400' : 'bg-slate-600'
+            }`}
+          />
+          <span className={`truncate ${isActiveMini ? 'text-sky-200 font-semibold' : 'text-slate-300'}`}>
+            {p.title}
+          </span>
+          {isRecommended && (
+            <span className="text-[9px] text-amber-400 shrink-0">★</span>
+          )}
+        </span>
+        <span className={`text-[10px] font-mono shrink-0 ${isActiveMini ? 'text-sky-400' : 'text-slate-400'}`}>
+          {isActiveMini ? 'Mini ✓' : isMini ? 'Mostrar Mini' : 'A Mini'}
+        </span>
+      </button>
+    );
+  };
+
   return (
+    <MenuPinContext.Provider
+      value={{
+        pinnedMenu,
+        onTogglePinMenu: handleTogglePinMenu,
+        onCloseAllMenus: handleCloseAllMenus,
+      }}
+    >
     <div
       ref={menuBarRef}
       className="h-7 border-b px-3 flex items-center gap-1 select-none relative text-xs font-mono"
@@ -1200,6 +1367,19 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   </button>
                 );
               })}
+              {onOpenLayoutModal && (
+                <>
+                  <div className="h-[1px] bg-[#22283a] my-1" />
+                  <button
+                    type="button"
+                    onClick={() => handleItemClick(() => onOpenLayoutModal('workmodes'))}
+                    className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-sky-300"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Interfaz → Modos de Proyecto...</span>
+                  </button>
+                </>
+              )}
             </SubMenu>
 
             <div className="h-[1px] bg-[#22283a] my-1" />
@@ -1742,29 +1922,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                   {shortcutLabels['cmd.shortcuts_editor'] || 'Ctrl+Alt+K'}
                 </span>
               </button>
-
-              {onOpenLayoutModal && (
-                <>
-                  <button
-                    type="button"
-                    data-help-id="panel.appearance"
-                    onClick={() => handleItemClick(() => onOpenLayoutModal('style'))}
-                    className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] text-left text-sky-300"
-                  >
-                    <Palette className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Apariencia y Colores UI...</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-help-id="prefs.selection_display"
-                    onClick={() => handleItemClick(() => onOpenLayoutModal('selections'))}
-                    className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] text-left text-emerald-300"
-                  >
-                    <Scan className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Selecciones y Guías...</span>
-                  </button>
-                </>
-              )}
             </SubMenu>
 
             <div className="h-[1px] bg-[#22283a] my-1" />
@@ -1932,6 +2089,20 @@ export const MenuBar: React.FC<MenuBarProps> = ({
               <span className="text-[10px] text-slate-500 font-mono">Shift+N</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() =>
+                handleItemClick(() => {
+                  if (onAddReferenceLayer) onAddReferenceLayer();
+                  else onImportAction?.('reference');
+                })
+              }
+              className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-sky-300"
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+              <span>Nueva Capa de Referencia...</span>
+            </button>
+
             {onAddAdjustmentLayer && (
               <button
                 type="button"
@@ -1951,6 +2122,17 @@ export const MenuBar: React.FC<MenuBarProps> = ({
               >
                 <FolderPlus className="w-3.5 h-3.5 text-sky-400" />
                 <span>Nuevo Grupo / Carpeta</span>
+              </button>
+            )}
+
+            {onAddReferenceGroup && (
+              <button
+                type="button"
+                onClick={() => handleItemClick(onAddReferenceGroup)}
+                className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-cyan-300"
+              >
+                <FolderPlus className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Nuevo Grupo de Referencias</span>
               </button>
             )}
 
@@ -2281,22 +2463,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 >
                   <Scan className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Análisis Avanzado de Referencias</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleItemClick(() => onFocusPanel('motion_transfer'))}
-                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-cyan-200"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Transferencia de Movimiento (Dummie)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleItemClick(() => onFocusPanel('inbetweens'))}
-                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-indigo-200"
-                >
-                  <Film className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>Inbetweens Profesionales (A → B)</span>
                 </button>
                 <div className="h-[1px] bg-[#22283a] my-1" />
                 <button
@@ -2961,48 +3127,85 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         widthClass="w-72"
       >
         {workspaceLayout && visiblePanelsList.length > 0 && (
-          <SubMenu
-            label="Paneles"
-            icon={<Columns2 className="w-3.5 h-3.5 text-emerald-400" />}
-            badge={`${visiblePanelsList.filter((p) => p.visible).length}/${visiblePanelsList.length}`}
-            accent
-          >
-            {/* Ventana -> Paneles -> Mini Paneles (strictly vertical deep nesting) */}
+          <>
+            <SubMenu
+              label="Paneles"
+              icon={<Columns2 className="w-3.5 h-3.5 text-emerald-400" />}
+              badge={`${visiblePanelsList.filter((p) => p.visible).length}/${visiblePanelsList.length}`}
+              accent
+            >
+              {/* Ventana -> Paneles -> Mini Paneles */}
+              <SubMenu
+                label="Mini Paneles"
+                icon={<Minimize2 className="w-3.5 h-3.5 text-sky-400" />}
+                badge={`${visiblePanelsList.filter((p) => p.visible && (p.dock === 'left-mini' || p.dock === 'right-mini')).length}/${visiblePanelsList.length}`}
+                depth={1}
+              >
+                {panelGroups.map((group) => {
+                  const items = visiblePanelsList.filter((p) => group.ids.includes(p.id));
+                  if (items.length === 0) return null;
+                  return (
+                    <SubMenu key={`nested-mini-${group.label}`} label={group.label} depth={2}>
+                      {items.map(renderMiniPanelToggleRow)}
+                    </SubMenu>
+                  );
+                })}
+
+                {onUpdateWorkspaceLayout && (
+                  <>
+                    <div className="h-[1px] bg-[#22283a] my-1" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleItemClick(() =>
+                          onUpdateWorkspaceLayout((prev) => ({
+                            ...prev,
+                            rightPanels: prev.rightPanels.map((p) =>
+                              p.dock === 'left-mini'
+                                ? { ...p, dock: 'left-main' as const }
+                                : p.dock === 'right-mini'
+                                  ? { ...p, dock: 'right-main' as const }
+                                  : p
+                            ),
+                            templateId: 'custom',
+                          }))
+                        )
+                      }
+                      className="px-2.5 py-1.5 flex items-center gap-2 hover:bg-[#20273a] text-left text-amber-300 rounded"
+                    >
+                      <MaximizePanelIcon className="w-3 h-3" />
+                      <span>Expandir todos a Panel Principal</span>
+                    </button>
+                  </>
+                )}
+              </SubMenu>
+
+              {panelGroups.map((group) => {
+                const items = visiblePanelsList.filter((p) => group.ids.includes(p.id));
+                if (items.length === 0) return null;
+                return (
+                  <SubMenu key={`win-${group.label}`} label={group.label} depth={1}>
+                    {items.map(renderPanelToggleRow)}
+                  </SubMenu>
+                );
+              })}
+            </SubMenu>
+
+            {/* Ventana -> Mini Paneles (acceso directo global a todos los minipaneles) */}
             <SubMenu
               label="Mini Paneles"
               icon={<Minimize2 className="w-3.5 h-3.5 text-sky-400" />}
-              badge={`${visiblePanelsList.filter((p) => p.dock === 'left-mini' || p.dock === 'right-mini').length}`}
-              depth={1}
+              badge={`${visiblePanelsList.filter((p) => p.visible && (p.dock === 'left-mini' || p.dock === 'right-mini')).length}/${visiblePanelsList.length}`}
             >
-              {visiblePanelsList.map((p) => {
-                const isMini = p.dock === 'left-mini' || p.dock === 'right-mini';
+              {panelGroups.map((group) => {
+                const items = visiblePanelsList.filter((p) => group.ids.includes(p.id));
+                if (items.length === 0) return null;
                 return (
-                  <button
-                    key={`mini-${p.id}`}
-                    type="button"
-                    onClick={() => {
-                      if (!p.visible) onTogglePanelVisible?.(p.id);
-                      onTogglePanelMini?.(p.id);
-                    }}
-                    className="px-2.5 py-1.5 flex items-center justify-between gap-2 hover:bg-[#20273a] transition-colors text-left rounded"
-                  >
-                    <span className="flex items-center gap-2 min-w-0 truncate">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isMini ? 'bg-sky-400' : 'bg-slate-600'
-                        }`}
-                      />
-                      <span className={`truncate ${isMini ? 'text-sky-200 font-semibold' : 'text-slate-300'}`}>
-                        {p.title}
-                      </span>
-                    </span>
-                    <span className="text-[10px] font-mono shrink-0 text-sky-400">
-                      {isMini ? 'Mini ✓' : 'A Mini'}
-                    </span>
-                  </button>
+                  <SubMenu key={`win-mini-${group.label}`} label={group.label} depth={1}>
+                    {items.map(renderMiniPanelToggleRow)}
+                  </SubMenu>
                 );
               })}
-
               {onUpdateWorkspaceLayout && (
                 <>
                   <div className="h-[1px] bg-[#22283a] my-1" />
@@ -3031,17 +3234,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
                 </>
               )}
             </SubMenu>
-
-            {panelGroups.map((group) => {
-              const items = visiblePanelsList.filter((p) => group.ids.includes(p.id));
-              if (items.length === 0) return null;
-              return (
-                <SubMenu key={`win-${group.label}`} label={group.label} depth={1}>
-                  {items.map(renderPanelToggleRow)}
-                </SubMenu>
-              );
-            })}
-          </SubMenu>
+          </>
         )}
 
         <SubMenu
@@ -3173,6 +3366,32 @@ export const MenuBar: React.FC<MenuBarProps> = ({
 
             {onOpenLayoutModal && (
               <>
+                <button
+                  type="button"
+                  data-help-id="panel.appearance"
+                  onClick={() => handleItemClick(() => onOpenLayoutModal('style'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-sky-300"
+                >
+                  <Palette className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Apariencia y Colores UI...</span>
+                </button>
+                <button
+                  type="button"
+                  data-help-id="prefs.selection_display"
+                  onClick={() => handleItemClick(() => onOpenLayoutModal('selections'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-emerald-300"
+                >
+                  <Scan className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Selecciones y Guías...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleItemClick(() => onOpenLayoutModal('workmodes'))}
+                  className="px-3 py-1.5 flex items-center gap-2 hover:bg-[#20273a] transition-colors text-left text-amber-200"
+                >
+                  <Compass className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Modos de Proyecto...</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleItemClick(() => onOpenLayoutModal('layout'))}
@@ -3554,7 +3773,7 @@ export const MenuBar: React.FC<MenuBarProps> = ({
           className="px-2 py-0.5 rounded border text-[11px] font-semibold flex items-center gap-1.5 transition-colors bg-[#181c2b] hover:bg-[#22283d] border-[#2c344d] text-slate-200 cursor-pointer"
         >
           <span
-            className="w-2 h-2 rounded-full shrink-0"
+            className="w-2 h-2 rounded-[2px] shrink-0"
             style={{ backgroundColor: activeWorkModeDef.accentColor }}
           />
           <span className="text-slate-400 font-normal">Modo:</span>
@@ -3583,5 +3802,6 @@ export const MenuBar: React.FC<MenuBarProps> = ({
         )}
       </div>
     </div>
+    </MenuPinContext.Provider>
   );
 };

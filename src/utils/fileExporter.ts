@@ -500,6 +500,7 @@ export interface SaveFormatExportOptions {
   jpgBackgroundColor?: string;
   quality?: number;
   currentFrameIndex?: number;
+  excludeReferences?: boolean;
 }
 
 export async function exportProjectToFormat(
@@ -585,6 +586,7 @@ export async function exportProjectToFormat(
       transparent: true,
       loop: 0,
       layerGroups: project.layerGroups,
+      excludeReferences: options.excludeReferences ?? true,
     });
     const copy = new Uint8Array(gifBytes.byteLength);
     copy.set(gifBytes);
@@ -601,7 +603,9 @@ export async function exportProjectToFormat(
       project.width,
       project.height,
       Math.max(1, project.frames.length),
-      0
+      0,
+      options.excludeReferences ?? true,
+      project.layerGroups || []
     );
     let finalCanvas = sheetCanvas;
     if (scale > 1) {
@@ -630,7 +634,8 @@ export async function exportProjectToFormat(
     project.height,
     scale,
     true,
-    project.layerGroups || []
+    project.layerGroups || [],
+    options.excludeReferences ?? true
   );
 
   if (format === 'png') {

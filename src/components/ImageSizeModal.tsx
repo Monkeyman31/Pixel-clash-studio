@@ -35,6 +35,18 @@ export const ImageSizeModal: React.FC<ImageSizeModalProps> = ({
     }
   }, [isOpen, currentWidth, currentHeight]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   const estimate = useMemo(
     () =>
       estimateCanvasResources({
@@ -49,32 +61,32 @@ export const ImageSizeModal: React.FC<ImageSizeModalProps> = ({
   if (!isOpen) return null;
 
   const handleWidthChange = (val: number) => {
-    const safe = Math.max(1, val);
+    const safe = Math.max(1, Math.min(4096, Number.isFinite(val) ? val : 1));
     setWidth(safe);
     if (keepAspect && currentWidth > 0) {
       const ratio = currentHeight / currentWidth;
-      setHeight(Math.max(1, Math.round(safe * ratio)));
+      setHeight(Math.max(1, Math.min(4096, Math.round(safe * ratio))));
     }
   };
 
   const handleHeightChange = (val: number) => {
-    const safe = Math.max(1, val);
+    const safe = Math.max(1, Math.min(4096, Number.isFinite(val) ? val : 1));
     setHeight(safe);
     if (keepAspect && currentHeight > 0) {
       const ratio = currentWidth / currentHeight;
-      setWidth(Math.max(1, Math.round(safe * ratio)));
+      setWidth(Math.max(1, Math.min(4096, Math.round(safe * ratio))));
     }
   };
 
   const handleMultiplier = (factor: number) => {
-    setWidth(Math.max(1, Math.round(currentWidth * factor)));
-    setHeight(Math.max(1, Math.round(currentHeight * factor)));
+    setWidth(Math.max(1, Math.min(4096, Math.round(currentWidth * factor))));
+    setHeight(Math.max(1, Math.min(4096, Math.round(currentHeight * factor))));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const safeW = Math.max(1, Math.round(width));
-    const safeH = Math.max(1, Math.round(height));
+    const safeW = Math.max(1, Math.min(4096, Math.round(width || 1)));
+    const safeH = Math.max(1, Math.min(4096, Math.round(height || 1)));
     if (safeW > 0 && safeH > 0) {
       onApply(safeW, safeH, interpolation);
       onClose();
@@ -122,6 +134,7 @@ export const ImageSizeModal: React.FC<ImageSizeModalProps> = ({
               <input
                 type="number"
                 min={1}
+                max={4096}
                 value={width}
                 onChange={(e) => handleWidthChange(parseInt(e.target.value, 10) || 1)}
                 className="w-full bg-[#1b1f2e] border border-[#2c354a] rounded p-2 text-slate-200 font-mono tabular-nums focus:border-sky-400 focus:outline-none"
@@ -132,6 +145,7 @@ export const ImageSizeModal: React.FC<ImageSizeModalProps> = ({
               <input
                 type="number"
                 min={1}
+                max={4096}
                 value={height}
                 onChange={(e) => handleHeightChange(parseInt(e.target.value, 10) || 1)}
                 className="w-full bg-[#1b1f2e] border border-[#2c354a] rounded p-2 text-slate-200 font-mono tabular-nums focus:border-sky-400 focus:outline-none"

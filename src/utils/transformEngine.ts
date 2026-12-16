@@ -1137,9 +1137,18 @@ export function flipGridH(grid: (string | null)[][], selection?: SelectionArea |
   const b = computeGridContentBounds(grid, selection);
   if (b.empty) return grid.map((r) => [...r]);
 
+  const hasMask = Boolean(selection && selection.active && selection.mask);
   const out = grid.map((r) => [...r]);
+  if (hasMask) {
+    for (let y = b.minY; y <= b.maxY; y++) {
+      for (let x = b.minX; x <= b.maxX; x++) {
+        if (selection!.mask![y]?.[x]) out[y][x] = null;
+      }
+    }
+  }
   for (let y = b.minY; y <= b.maxY; y++) {
     for (let x = b.minX; x <= b.maxX; x++) {
+      if (hasMask && !selection!.mask![y]?.[x]) continue;
       const mirrorX = b.minX + (b.maxX - x);
       if (mirrorX >= 0 && mirrorX < w && y >= 0 && y < h) {
         out[y][mirrorX] = grid[y][x];
@@ -1155,10 +1164,19 @@ export function flipGridV(grid: (string | null)[][], selection?: SelectionArea |
   const b = computeGridContentBounds(grid, selection);
   if (b.empty) return grid.map((r) => [...r]);
 
+  const hasMask = Boolean(selection && selection.active && selection.mask);
   const out = grid.map((r) => [...r]);
+  if (hasMask) {
+    for (let y = b.minY; y <= b.maxY; y++) {
+      for (let x = b.minX; x <= b.maxX; x++) {
+        if (selection!.mask![y]?.[x]) out[y][x] = null;
+      }
+    }
+  }
   for (let y = b.minY; y <= b.maxY; y++) {
     const mirrorY = b.minY + (b.maxY - y);
     for (let x = b.minX; x <= b.maxX; x++) {
+      if (hasMask && !selection!.mask![y]?.[x]) continue;
       if (x >= 0 && x < w && mirrorY >= 0 && mirrorY < h) {
         out[mirrorY][x] = grid[y][x];
       }
@@ -1177,38 +1195,53 @@ export function rotateGridOrthogonal(
   const b = computeGridContentBounds(grid, selection);
   if (b.empty) return grid.map((r) => [...r]);
 
-  const out = selection && selection.active
+  const hasSel = Boolean(selection && selection.active);
+  const hasMask = Boolean(hasSel && selection?.mask);
+  const out = hasSel
     ? grid.map((row, y) =>
-        row.map((c, x) =>
-          x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY ? null : c
-        )
+        row.map((c, x) => {
+          if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) return c;
+          if (hasMask && !selection!.mask![y]?.[x]) return c;
+          return null;
+        })
       )
     : createEmpty(w, h);
 
+  if (angle === 180) {
+    for (let y = b.minY; y <= b.maxY; y++) {
+      for (let x = b.minX; x <= b.maxX; x++) {
+        if (hasMask && !selection!.mask![y]?.[x]) continue;
+        const tx = b.minX + (b.maxX - x);
+        const ty = b.minY + (b.maxY - y);
+        const col = grid[y]?.[x];
+        if (col && tx >= 0 && tx < w && ty >= 0 && ty < h) {
+          out[ty][tx] = col;
+        }
+      }
+    }
+    return out;
+  }
+
+  const bw = b.maxX - b.minX + 1;
+  const bh = b.maxY - b.minY + 1;
   const cx = (b.minX + b.maxX) / 2;
   const cy = (b.minY + b.maxY) / 2;
+  const dstMinX = Math.round(cx - bh / 2);
+  const dstMaxX = dstMinX + bh - 1;
+  const dstMinY = Math.round(cy - bw / 2);
+  const dstMaxY = dstMinY + bw - 1;
 
-  for (let y = b.minY; y <= b.maxY; y++) {
-    for (let x = b.minX; x <= b.maxX; x++) {
-      const col = grid[y]?.[x];
-      if (!col) continue;
-      const rx = x - cx;
-      const ry = y - cy;
-      let nx = x;
-      let ny = y;
-      if (angle === 90) {
-        nx = Math.round(cx - ry);
-        ny = Math.round(cy + rx);
-      } else if (angle === -90) {
-        nx = Math.round(cx + ry);
-        ny = Math.round(cy - rx);
-      } else {
-        nx = Math.round(cx - rx);
-        ny = Math.round(cy - ry);
-      }
-      if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
-        out[ny][nx] = col;
-      }
+  for (let ty = dstMinY; ty <= dstMaxY; ty++) {
+    for (let tx = dstMinX; tx <= dstMaxX; tx++) {
+      if (tx < 0 || tx >= w || ty < 0 || ty >= h) continue;
+      const u = tx - dstMinX;
+      const v = ty - dstMinY;
+      const sx = angle === 90 ? b.minX + v : b.maxX - v;
+      const sy = angle === 90 ? b.maxY - u : b.minY + u;
+      if (sx < b.minX || sx > b.maxX || sy < b.minY || sy > b.maxY) continue;
+      if (hasMask && !selection!.mask![sy]?.[sx]) continue;
+      const col = grid[sy]?.[sx];
+      if (col) out[ty][tx] = col;
     }
   }
   return out;

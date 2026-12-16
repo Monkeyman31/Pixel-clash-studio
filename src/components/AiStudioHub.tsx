@@ -1,10 +1,10 @@
 import React from 'react';
 import { FlaskConical, FolderHeart, Sparkles, Sliders } from 'lucide-react';
-import { EditableFxRecipe } from '../types';
+import { EditableFxRecipe, FxStudioWorkspaceTab } from '../types';
 
 export interface AiStudioHubProps {
   onOpenFxStudio?: (
-    initialTab?: 'generator' | 'lab' | 'library',
+    initialTab?: 'generator' | 'lab' | 'library' | FxStudioWorkspaceTab,
     recipeToEdit?: EditableFxRecipe | null
   ) => void;
   lastGeneratedFxRecipe?: EditableFxRecipe | null;
@@ -101,12 +101,25 @@ export const AiStudioHub: React.FC<AiStudioHubProps> = ({
             {editableRecipe && (
               <button
                 type="button"
-                onClick={() =>
-                  onOpenFxStudio(
-                    editableRecipe.source === 'lab' ? 'lab' : 'generator',
-                    editableRecipe
-                  )
-                }
+                onClick={() => {
+                  const targetTab: FxStudioWorkspaceTab =
+                    editableRecipe.source === 'pixelfx'
+                      ? 'pixelfx'
+                      : editableRecipe.source === 'aura'
+                      ? 'aura'
+                      : editableRecipe.source === 'fluids'
+                      ? 'fluids'
+                      : editableRecipe.source === 'particles'
+                      ? 'particles'
+                      : editableRecipe.source === 'rocks'
+                      ? 'rocks'
+                      : editableRecipe.source === 'smears'
+                      ? 'smears'
+                      : editableRecipe.source === 'manual' || editableRecipe.source === 'imported'
+                      ? 'animation'
+                      : 'builder';
+                  onOpenFxStudio(targetTab, editableRecipe);
+                }}
                 className="w-full py-1.5 px-2 rounded border text-[10px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90 transition-opacity"
                 style={{
                   backgroundColor: 'var(--studio-bg-panel)',

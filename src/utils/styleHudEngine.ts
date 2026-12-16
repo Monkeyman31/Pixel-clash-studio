@@ -3,7 +3,9 @@ import {
   ExternalStylePresetId,
   Frame,
   HudElementType,
+  HudFormatPresetId,
   HudFrameArchitecture,
+  HudLayoutPresetId,
   StudioGeneratedLayerCommitPayload,
   StudioGeneratedLayerSpec,
   StyleOutlineKind,
@@ -1174,3 +1176,534 @@ export function generateStyledHudAssets(
     },
   };
 }
+
+// =========================================================
+// HUD SCREEN FORMATS & SPATIAL LAYOUT PRESETS
+// =========================================================
+
+export interface HudFormatPresetInfo {
+  id: HudFormatPresetId;
+  aspect: '4:3' | '16:9' | '21:9' | 'custom';
+  label: string;
+  width: number;
+  height: number;
+}
+
+export const HUD_FORMAT_PRESETS: HudFormatPresetInfo[] = [
+  { id: '4_3_640', aspect: '4:3', label: '640×480', width: 640, height: 480 },
+  { id: '4_3_800', aspect: '4:3', label: '800×600', width: 800, height: 600 },
+  { id: '4_3_1024', aspect: '4:3', label: '1024×768', width: 1024, height: 768 },
+  { id: '16_9_1280', aspect: '16:9', label: '1280×720', width: 1280, height: 720 },
+  { id: '16_9_1600', aspect: '16:9', label: '1600×900', width: 1600, height: 900 },
+  { id: '16_9_1920', aspect: '16:9', label: '1920×1080', width: 1920, height: 1080 },
+  { id: '21_9_2560', aspect: '21:9', label: '2560×1080', width: 2560, height: 1080 },
+  { id: '21_9_3440', aspect: '21:9', label: '3440×1440', width: 3440, height: 1440 },
+];
+
+export interface HudLayoutPresetInfo {
+  id: HudLayoutPresetId;
+  name: string;
+  summary: string;
+}
+
+export const HUD_LAYOUT_PRESETS: HudLayoutPresetInfo[] = [
+  {
+    id: 'kof',
+    name: 'King of Fighters',
+    summary: 'Retratos en esquinas exteriores, barras simétricas y medidores inferiores.',
+  },
+  {
+    id: 'street_fighter',
+    name: 'Street Fighter',
+    summary: 'Barras anchas exteriores, retratos junto al reloj y medidores en base.',
+  },
+  {
+    id: 'garou',
+    name: 'Garou',
+    summary: 'Cabecera compacta, insignia bajo reloj y medidores inferiores centrados.',
+  },
+  {
+    id: 'guilty_gear',
+    name: 'Guilty Gear',
+    summary: 'Barras inclinadas destacadas, medidores amplios e insignias laterales.',
+  },
+  {
+    id: 'darkstalkers',
+    name: 'Darkstalkers',
+    summary: 'Retratos flotando junto al temporizador central y orbes inferiores.',
+  },
+];
+
+// =========================================================
+// MODULAR INTERACTIVE HUD CANVAS WIDGETS (FREE DRAG & GUIDES)
+// =========================================================
+
+export type HudCanvasWidgetId =
+  | 'life_bar_p1'
+  | 'life_bar_p2'
+  | 'portrait_p1'
+  | 'portrait_p2'
+  | 'power_bar'
+  | 'power_bar_p2'
+  | 'timer'
+  | 'menu_panel'
+  | 'icon_badge';
+
+export interface HudCanvasWidget {
+  id: HudCanvasWidgetId;
+  label: string;
+  visible: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  grid: (string | null)[][];
+  dataUrl: string;
+}
+
+export function generateInteractiveHudWidgets(
+  style: VisualStyleProfile,
+  hudWidth: number,
+  hudHeight: number,
+  options: {
+    fillPct: number;
+    labelText: string;
+    includeOrnaments: boolean;
+  },
+  previousPlacements?: Partial<Record<HudCanvasWidgetId, { x: number; y: number; visible: boolean }>>,
+  layoutPresetId: HudLayoutPresetId = 'kof'
+): HudCanvasWidget[] {
+  const w = Math.max(160, Math.round(hudWidth));
+  const h = Math.max(120, Math.round(hudHeight));
+
+  const primary = style.primaryColor || style.palette[0] || '#22c55e';
+  const secondary = style.secondaryColor || style.palette[1] || '#38bdf8';
+  const accent = style.accentColor || style.palette[2] || '#facc15';
+  const danger = style.dangerColor || style.palette[3] || '#ef4444';
+  const dark = style.frameDarkColor || '#0f172a';
+  const light = style.frameLightColor || '#f8fafc';
+  const arch = style.hudTraits.frameStyle || 'arcade_bevel';
+  const skew = arch === 'shonen_slash' || arch === 'tech_cyber' ? 3 : 0;
+  const fillRatio = Math.max(0.08, Math.min(1, options.fillPct / 100));
+
+  // Crisp pixel-art sprites for each widget (fast regardless of 640x480 or 3440x1440 screen scale)
+  const spBarW = 72;
+  const spBarH = 14;
+  const spPowW = 58;
+  const spPowH = 12;
+  const spPort = 28;
+  const spTimerW = 28;
+  const spTimerH = 18;
+  const spMenuW = 52;
+  const spMenuH = 22;
+  const spIcon = 16;
+
+  // 1. Barra de vida P1
+  const p1Grid = createEmptyGrid(spBarW, spBarH);
+  drawStyledBox(p1Grid, 0, 0, spBarW, spBarH, dark, light, '#09090b', arch, skew);
+  const innerW1 = spBarW - 4;
+  const actW1 = Math.max(3, Math.round(innerW1 * fillRatio));
+  for (let dy = 2; dy < spBarH - 2; dy++) {
+    const col = dy <= 3 ? mixHex(primary, '#ffffff', 0.32) : dy >= spBarH - 4 ? shiftHex(primary, -35) : primary;
+    for (let dx = 0; dx < actW1; dx++) {
+      putSafePixel(p1Grid, 2 + (innerW1 - actW1) + dx, dy, col);
+    }
+    if (actW1 < innerW1 - 2) {
+      const trail = Math.min(innerW1 - actW1, 5);
+      for (let dx = 0; dx < trail; dx++) {
+        putSafePixel(p1Grid, 2 + (innerW1 - actW1 - trail) + dx, dy, danger);
+      }
+    }
+  }
+
+  // 2. Barra de vida P2
+  const p2Grid = createEmptyGrid(spBarW, spBarH);
+  drawStyledBox(p2Grid, 0, 0, spBarW, spBarH, dark, light, '#09090b', arch, -skew);
+  for (let dy = 2; dy < spBarH - 2; dy++) {
+    const col = dy <= 3 ? mixHex(primary, '#ffffff', 0.32) : dy >= spBarH - 4 ? shiftHex(primary, -35) : primary;
+    for (let dx = 0; dx < actW1; dx++) {
+      putSafePixel(p2Grid, 2 + dx, dy, col);
+    }
+    if (actW1 < innerW1 - 2) {
+      const trail = Math.min(innerW1 - actW1, 5);
+      for (let dx = 0; dx < trail; dx++) {
+        putSafePixel(p2Grid, 2 + actW1 + dx, dy, danger);
+      }
+    }
+  }
+
+  // 3. Medidores de Poder P1 & P2
+  const buildPowerGrid = (mirrored: boolean) => {
+    const g = createEmptyGrid(spPowW, spPowH);
+    drawStyledBox(g, 0, 0, spPowW, spPowH, dark, light, '#09090b', arch, mirrored ? -skew : skew);
+    const powAct = Math.max(3, Math.round((spPowW - 4) * fillRatio));
+    for (let dy = 2; dy < spPowH - 2; dy++) {
+      const col = dy <= 3 ? mixHex(secondary, '#ffffff', 0.36) : secondary;
+      for (let dx = 0; dx < powAct; dx++) {
+        const px = mirrored ? spPowW - 3 - dx : 2 + dx;
+        putSafePixel(g, px, dy, col);
+      }
+    }
+    if (options.includeOrnaments) {
+      for (const frac of [0.33, 0.66]) {
+        const divX = Math.floor(spPowW * frac);
+        for (let dy = 1; dy < spPowH - 1; dy++) {
+          putSafePixel(g, divX, dy, accent);
+        }
+      }
+    }
+    return g;
+  };
+  const powGridP1 = buildPowerGrid(false);
+  const powGridP2 = buildPowerGrid(true);
+
+  // 4. Retratos P1 & P2
+  const buildPortraitGrid = (tag: string) => {
+    const g = createEmptyGrid(spPort, spPort);
+    drawStyledBox(g, 0, 0, spPort, spPort, shiftHex(dark, 14), light, '#09090b', arch, 0);
+    for (let dy = 3; dy < spPort - 3; dy++) {
+      for (let dx = 3; dx < spPort - 3; dx++) {
+        const nx = (dx - spPort / 2) / (spPort * 0.35);
+        const ny = (dy - spPort * 0.4) / (spPort * 0.36);
+        if (nx * nx + ny * ny < 0.38 || (dy > spPort * 0.56 && Math.abs(nx) < 0.62)) {
+          putSafePixel(g, dx, dy, mixHex(secondary, dark, 0.32));
+        } else {
+          putSafePixel(g, dx, dy, mixHex(primary, dark, 0.68));
+        }
+      }
+    }
+    if (options.includeOrnaments) {
+      for (let i = 0; i < 4; i++) {
+        putSafePixel(g, i + 1, 1, accent);
+        putSafePixel(g, spPort - 2 - i, spPort - 2, accent);
+      }
+    }
+    drawPixelText(g, tag, 4, spPort - 10, light, '#09090b', 1);
+    return g;
+  };
+  const portGridP1 = buildPortraitGrid((options.labelText || 'P1').slice(0, 2));
+  const portGridP2 = buildPortraitGrid('P2');
+
+  // 5. Temporizador
+  const timerGrid = createEmptyGrid(spTimerW, spTimerH);
+  drawStyledBox(timerGrid, 0, 0, spTimerW, spTimerH, shiftHex(dark, 12), accent, '#09090b', arch, 0);
+  drawPixelText(
+    timerGrid,
+    '99',
+    Math.max(2, Math.round((spTimerW - 11) / 2)),
+    Math.max(2, Math.round((spTimerH - 7) / 2)),
+    light,
+    dark,
+    1
+  );
+
+  // 6. Panel de Menú
+  const menuGrid = createEmptyGrid(spMenuW, spMenuH);
+  drawStyledBox(menuGrid, 0, 0, spMenuW, spMenuH, dark, light, '#09090b', arch, 0);
+  for (let dy = 3; dy < 11; dy++) {
+    for (let dx = 3; dx < spMenuW - 3; dx++) {
+      putSafePixel(menuGrid, dx, dy, shiftHex(primary, -30));
+    }
+  }
+  drawPixelText(menuGrid, 'MENU', 6, 4, light, '#09090b', 1);
+  for (let dx = 5; dx < spMenuW - 5; dx++) {
+    putSafePixel(menuGrid, dx, 14, accent);
+    putSafePixel(menuGrid, dx, 18, shiftHex(dark, 28));
+  }
+
+  // 7. Icono / Insignia Ronda
+  const iconGrid = createEmptyGrid(spIcon, spIcon);
+  const icx = Math.floor(spIcon / 2);
+  const icy = Math.floor(spIcon / 2);
+  const ir = Math.max(4, Math.floor(spIcon * 0.4));
+  for (let dy = -ir; dy <= ir; dy++) {
+    for (let dx = -ir; dx <= ir; dx++) {
+      const dist = Math.hypot(dx, dy);
+      if (dist <= ir && dist >= ir - 1.6) {
+        putSafePixel(iconGrid, icx + dx, icy + dy, accent);
+      } else if (dist < ir - 1.6) {
+        putSafePixel(iconGrid, icx + dx, icy + dy, danger);
+      }
+    }
+  }
+
+  // Proportional non-overlapping coordinates for selected format & spatial preset
+  const sideGap = Math.round(w * 0.035);
+  const innerGap = Math.max(6, Math.round(w * 0.012));
+  const topY = Math.round(h * 0.055);
+  const portSize = Math.max(28, Math.round(h * 0.145));
+  const timerW = Math.max(36, Math.round(h * 0.145));
+  const timerH = Math.max(26, Math.round(h * 0.11));
+  const halfAvailable = Math.floor(w / 2) - Math.ceil(timerW / 2) - sideGap - innerGap * 2;
+  const barW = Math.max(72, Math.round(halfAvailable - portSize));
+  const barH = Math.max(18, Math.round(portSize * 0.48));
+  const powW = Math.max(64, Math.round(w * 0.27));
+  const powH = Math.max(18, Math.round(h * 0.068));
+  const menuW = Math.max(70, Math.round(w * 0.22));
+  const menuH = Math.max(24, Math.round(h * 0.088));
+  const iconSize = Math.max(20, Math.round(h * 0.072));
+
+  const timerX = Math.round((w - timerW) / 2);
+  let timerY = topY;
+
+  let p1PortX = sideGap;
+  let p1PortY = topY;
+  let p2PortX = w - sideGap - portSize;
+  let p2PortY = topY;
+  let p1BarX = p1PortX + portSize + innerGap;
+  let p1BarY = topY + Math.round((portSize - barH) * 0.25);
+  let p2BarX = p2PortX - innerGap - barW;
+  let p2BarY = p1BarY;
+  let iconX = timerX + Math.round((timerW - iconSize) / 2);
+  let iconY = timerY + timerH + Math.round(h * 0.018);
+  let pow1X = sideGap;
+  let pow1Y = h - powH - Math.round(h * 0.055);
+  let pow2X = w - sideGap - powW;
+  let pow2Y = pow1Y;
+  const menuX = Math.round((w - menuW) / 2);
+  const menuY = h - menuH - Math.round(h * 0.05);
+
+  if (layoutPresetId === 'street_fighter') {
+    // Wide outer life bars, portraits flanking center timer
+    p1BarX = sideGap;
+    p1BarY = topY + Math.round(h * 0.015);
+    p1PortX = p1BarX + barW + innerGap;
+    p1PortY = topY;
+    p2PortX = timerX + timerW + innerGap;
+    p2PortY = topY;
+    p2BarX = p2PortX + portSize + innerGap;
+    p2BarY = p1BarY;
+    iconX = p1BarX;
+    iconY = p1BarY + barH + Math.round(h * 0.018);
+  } else if (layoutPresetId === 'garou') {
+    // Compact top bars with centered timer slightly lower and inset bottom gauges
+    timerY = topY + Math.round(h * 0.015);
+    p1PortX = sideGap;
+    p1PortY = topY;
+    p1BarX = p1PortX + portSize + innerGap;
+    p1BarY = topY + Math.round(h * 0.018);
+    p2PortX = w - sideGap - portSize;
+    p2PortY = topY;
+    p2BarX = p2PortX - innerGap - barW;
+    p2BarY = p1BarY;
+    pow1X = sideGap + Math.round(w * 0.02);
+    pow2X = w - sideGap - Math.round(w * 0.02) - powW;
+    iconX = timerX + Math.round((timerW - iconSize) / 2);
+    iconY = timerY + timerH + Math.round(h * 0.022);
+  } else if (layoutPresetId === 'guilty_gear') {
+    // Top flush life bars + icons tucked directly beneath outer portraits
+    p1PortX = sideGap;
+    p1PortY = topY;
+    p1BarX = p1PortX + portSize + innerGap;
+    p1BarY = topY;
+    p2PortX = w - sideGap - portSize;
+    p2PortY = topY;
+    p2BarX = p2PortX - innerGap - barW;
+    p2BarY = topY;
+    iconX = p1PortX + Math.round((portSize - iconSize) / 2);
+    iconY = p1PortY + portSize + Math.round(h * 0.016);
+    pow1Y = h - powH - Math.round(h * 0.045);
+    pow2Y = pow1Y;
+  } else if (layoutPresetId === 'darkstalkers') {
+    // Portraits close to center timer, outer health bars, centered round badge under timer
+    p1BarX = sideGap;
+    p1BarY = topY + Math.round(h * 0.022);
+    p1PortX = timerX - innerGap - portSize;
+    p1PortY = topY + Math.round(h * 0.008);
+    p2PortX = timerX + timerW + innerGap;
+    p2PortY = p1PortY;
+    p2BarX = w - sideGap - barW;
+    p2BarY = p1BarY;
+    iconX = timerX + Math.round((timerW - iconSize) / 2);
+    iconY = timerY + timerH + Math.round(h * 0.02);
+  }
+
+  const clampPos = (px: number, py: number, cw: number, ch: number) => ({
+    x: Math.max(0, Math.min(w - cw, Math.round(px))),
+    y: Math.max(0, Math.min(h - ch, Math.round(py))),
+  });
+
+  const defs: Array<{
+    id: HudCanvasWidgetId;
+    label: string;
+    defX: number;
+    defY: number;
+    width: number;
+    height: number;
+    defaultVisible: boolean;
+    grid: (string | null)[][];
+  }> = [
+    {
+      id: 'portrait_p1',
+      label: 'Retrato P1',
+      defX: p1PortX,
+      defY: p1PortY,
+      width: portSize,
+      height: portSize,
+      defaultVisible: true,
+      grid: portGridP1,
+    },
+    {
+      id: 'portrait_p2',
+      label: 'Retrato P2',
+      defX: p2PortX,
+      defY: p2PortY,
+      width: portSize,
+      height: portSize,
+      defaultVisible: true,
+      grid: portGridP2,
+    },
+    {
+      id: 'life_bar_p1',
+      label: `Vida ${options.labelText || 'P1'}`,
+      defX: p1BarX,
+      defY: p1BarY,
+      width: barW,
+      height: barH,
+      defaultVisible: true,
+      grid: p1Grid,
+    },
+    {
+      id: 'life_bar_p2',
+      label: 'Vida P2',
+      defX: p2BarX,
+      defY: p2BarY,
+      width: barW,
+      height: barH,
+      defaultVisible: true,
+      grid: p2Grid,
+    },
+    {
+      id: 'timer',
+      label: 'Temporizador',
+      defX: timerX,
+      defY: timerY,
+      width: timerW,
+      height: timerH,
+      defaultVisible: true,
+      grid: timerGrid,
+    },
+    {
+      id: 'power_bar',
+      label: 'Medidor P1',
+      defX: pow1X,
+      defY: pow1Y,
+      width: powW,
+      height: powH,
+      defaultVisible: true,
+      grid: powGridP1,
+    },
+    {
+      id: 'power_bar_p2',
+      label: 'Medidor P2',
+      defX: pow2X,
+      defY: pow2Y,
+      width: powW,
+      height: powH,
+      defaultVisible: true,
+      grid: powGridP2,
+    },
+    {
+      id: 'menu_panel',
+      label: 'Menús',
+      defX: menuX,
+      defY: menuY,
+      width: menuW,
+      height: menuH,
+      defaultVisible: true,
+      grid: menuGrid,
+    },
+    {
+      id: 'icon_badge',
+      label: 'Iconos',
+      defX: iconX,
+      defY: iconY,
+      width: iconSize,
+      height: iconSize,
+      defaultVisible: true,
+      grid: iconGrid,
+    },
+  ];
+
+  return defs.map((def) => {
+    const prev = previousPlacements?.[def.id];
+    const pos = clampPos(prev?.x ?? def.defX, prev?.y ?? def.defY, def.width, def.height);
+    return {
+      id: def.id,
+      label: def.label,
+      visible: prev?.visible ?? def.defaultVisible,
+      x: pos.x,
+      y: pos.y,
+      width: def.width,
+      height: def.height,
+      grid: def.grid,
+      dataUrl: gridToPreviewDataUrl(def.grid, 160),
+    };
+  });
+}
+
+export function compositeHudWidgetsToLayers(
+  widgets: HudCanvasWidget[],
+  hudWidth: number,
+  hudHeight: number,
+  targetCanvasW: number,
+  targetCanvasH: number,
+  styleName: string
+): {
+  compositeGrid: (string | null)[][];
+  commitPayload: StudioGeneratedLayerCommitPayload;
+} {
+  const srcW = Math.max(32, hudWidth);
+  const srcH = Math.max(32, hudHeight);
+  const outW = Math.max(16, Math.min(512, Math.round(targetCanvasW)));
+  const outH = Math.max(16, Math.min(512, Math.round(targetCanvasH)));
+  const subLayers: StudioGeneratedLayerSpec[] = [];
+
+  for (const wid of widgets) {
+    if (!wid.visible) continue;
+    const layerGrid = createEmptyGrid(outW, outH);
+    const spH = wid.grid.length;
+    const spW = wid.grid[0]?.length || 0;
+    if (spW <= 0 || spH <= 0) continue;
+
+    const dstX = Math.round((wid.x / srcW) * outW);
+    const dstY = Math.round((wid.y / srcH) * outH);
+    const dstW = Math.max(1, Math.round((wid.width / srcW) * outW));
+    const dstH = Math.max(1, Math.round((wid.height / srcH) * outH));
+
+    for (let dy = 0; dy < dstH; dy++) {
+      const ty = dstY + dy;
+      if (ty < 0 || ty >= outH) continue;
+      const sy = Math.min(spH - 1, Math.floor((dy / dstH) * spH));
+      for (let dx = 0; dx < dstW; dx++) {
+        const tx = dstX + dx;
+        if (tx < 0 || tx >= outW) continue;
+        const sx = Math.min(spW - 1, Math.floor((dx / dstW) * spW));
+        const c = wid.grid[sy]?.[sx] ?? null;
+        if (c) layerGrid[ty][tx] = c;
+      }
+    }
+    subLayers.push({
+      name: `HUD · ${wid.label}`,
+      colorTag: '#f59e0b',
+      grid: layerGrid,
+    });
+  }
+
+  const compositeGrid = mergeGrids(
+    subLayers.map((s) => s.grid),
+    outW,
+    outH
+  );
+
+  return {
+    compositeGrid,
+    commitPayload: {
+      groupName: `HUD Modular (${styleName})`,
+      groupColor: '#f59e0b',
+      wrapInGroup: true,
+      subLayers,
+    },
+  };
+}
+

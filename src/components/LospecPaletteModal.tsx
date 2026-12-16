@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   X, 
   Palette, 
@@ -40,6 +40,25 @@ export const LospecPaletteModal: React.FC<LospecPaletteModalProps> = ({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const statusTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -54,7 +73,8 @@ export const LospecPaletteModal: React.FC<LospecPaletteModalProps> = ({
   const handleApply = (palette: LospecPalette) => {
     onApplyPalette(palette.colors, palette.name);
     setStatusMessage(`¡Paleta "${palette.name}" (${palette.colors.length} colores) aplicada con éxito!`);
-    setTimeout(() => {
+    if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = window.setTimeout(() => {
       setStatusMessage(null);
       onClose();
     }, 1200);
@@ -70,7 +90,8 @@ export const LospecPaletteModal: React.FC<LospecPaletteModalProps> = ({
       setSelectedPalette(parsed);
       setCustomColors(parsed.colors);
       setStatusMessage(`¡Paleta "${parsed.name}" importada (${parsed.colors.length} colores)!`);
-      setTimeout(() => setStatusMessage(null), 3000);
+      if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = window.setTimeout(() => setStatusMessage(null), 3000);
     } catch (err: any) {
       setStatusMessage(`Error al leer archivo: ${err.message}`);
     } finally {
@@ -85,7 +106,8 @@ export const LospecPaletteModal: React.FC<LospecPaletteModalProps> = ({
       setSelectedPalette(parsed);
       setCustomColors(parsed.colors);
       setStatusMessage(`¡Detectados ${parsed.colors.length} colores!`);
-      setTimeout(() => setStatusMessage(null), 3000);
+      if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = window.setTimeout(() => setStatusMessage(null), 3000);
     } else {
       setStatusMessage('No se encontraron códigos hexadecimales válidos.');
     }

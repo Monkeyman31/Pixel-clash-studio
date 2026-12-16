@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,8 +14,7 @@ import { MotionReferenceFrame, ReferenceFrameGroup } from '../types';
 import {
   ImportedReferenceSession,
   createReferenceFrameFromImageFile,
-  refreshSessionAnalysis,
-} from '../utils/dummieReferenceEngine';
+} from '../utils/referenceAnalysisEngine';
 
 export interface ReferenceTimelineStripProps {
   session: ImportedReferenceSession;
@@ -39,7 +38,7 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
   onNotify,
 }) => {
   const [selectedFrameIds, setSelectedFrameIds] = useState<string[]>([]);
-  const [groupNameInput, setGroupNameInput] = useState<string>('Combo / Fase');
+  const [groupNameInput, setGroupNameInput] = useState<string>('Secuencia');
   const [groupColor, setGroupColor] = useState<string>(GROUP_COLORS[0]);
   const insertInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,7 +57,7 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
     onChangeSession({
       ...session,
       groups: nextGroups,
-      frames: refreshSessionAnalysis(reindexed),
+      frames: reindexed,
     });
   };
 
@@ -102,51 +101,33 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
       copy.splice(activeIndex + 1, 0, ...inserted);
       commitFrames(copy);
       onSelectIndex(activeIndex + 1);
-      onNotify?.(`${inserted.length} frame(s) insertado(s) en la timeline de referencia.`);
-    } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'No se pudo insertar el frame.');
+      onNotify?.(`${inserted.length} frame(s) insertado(s) en la secuencia de referencia.`);
+    } catch {
+      onNotify?.('No se pudieron insertar los frames.');
     }
   };
 
   const handleDeleteFrame = (idx: number) => {
-    if (session.frames.length <= 1) return;
-    const removedId = session.frames[idx]?.id;
-    const remaining = session.frames.filter((_, i) => i !== idx);
+    if (session.frames.length <= 1) {
+      onNotify?.('Debe quedar al menos un frame en la secuencia.');
+      return;
+    }
+    const removed = session.frames[idx];
+    const copy = session.frames.filter((_, i) => i !== idx);
     const nextGroups = groups
-      .map((g) => ({ ...g, frameIds: g.frameIds.filter((id) => id !== removedId) }))
+      .map((g) => ({
+        ...g,
+        frameIds: g.frameIds.filter((id) => id !== removed?.id),
+      }))
       .filter((g) => g.frameIds.length > 0);
-    commitFrames(remaining, nextGroups);
-    onSelectIndex(Math.min(activeIndex, remaining.length - 1));
+    commitFrames(copy, nextGroups);
+    onSelectIndex(Math.max(0, Math.min(idx, copy.length - 1)));
   };
 
-  const handleCreateGroup = () => {
-    const targets =
-      selectedFrameIds.length > 0
-        ? selectedFrameIds
-        : activeFrame
-        ? [activeFrame.id]
-        : [];
-    if (targets.length === 0) return;
-    const newGroup: ReferenceFrameGroup = {
-      id: `refgrp-${Date.now()}`,
-      name: groupNameInput.trim() || `Grupo ${groups.length + 1}`,
-      color: groupColor,
-      frameIds: targets,
-    };
-    const nextFrames = session.frames.map((fr) =>
-      targets.includes(fr.id) ? { ...fr, groupId: newGroup.id } : fr
-    );
-    commitFrames(nextFrames, [...groups, newGroup]);
-    setSelectedFrameIds([]);
-    onNotify?.(`Grupo "${newGroup.name}" creado con ${targets.length} frame(s).`);
-  };
-
-  const handleUngroup = (groupId: string) => {
-    const nextFrames = session.frames.map((fr) =>
-      fr.groupId === groupId ? { ...fr, groupId: null } : fr
-    );
-    const nextGroups = groups.filter((g) => g.id !== groupId);
-    commitFrames(nextFrames, nextGroups);
+  const handleChangeDuration = (idx: number, ms: number) => {
+    const clamped = Math.max(20, Math.min(2000, Math.round(ms) || 100));
+    const copy = session.frames.map((f, i) => (i === idx ? { ...f, delayMs: clamped } : f));
+    commitFrames(copy);
   };
 
   const toggleSelectFrame = (id: string) => {
@@ -155,82 +136,80 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
     );
   };
 
+  const handleCreateGroup = () => {
+    const ids = selectedFrameIds.length > 0 ? selectedFrameIds : activeFrame ? [activeFrame.id] : [];
+    if (ids.length === 0) return;
+    const grp: ReferenceFrameGroup = {
+      id: `grp-${Date.now()}`,
+      name: groupNameInput.trim() || `Grupo ${groups.length + 1}`,
+      color: groupColor,
+      frameIds: ids,
+    };
+    commitFrames(session.frames, [...groups, grp]);
+    setSelectedFrameIds([]);
+    onNotify?.(`Grupo "${grp.name}" creado con ${ids.length} frame(s).`);
+  };
+
+  const handleUngroup = (groupId: string) => {
+    commitFrames(
+      session.frames,
+      groups.filter((g) => g.id !== groupId)
+    );
+  };
+
+  const selectedIndices = useMemo(() => {
+    const out: number[] = [];
+    session.frames.forEach((f, idx) => {
+      if (selectedFrameIds.includes(f.id)) out.push(idx);
+    });
+    return out;
+  }, [session.frames, selectedFrameIds]);
+
   return (
     <div
-      className="p-1.5 border-t flex flex-col gap-1.5 text-[9.5px]"
+      className="p-2 rounded-lg border flex flex-col gap-1.5 text-[10px]"
       style={{
-        backgroundColor: 'var(--studio-bg-bar)',
+        backgroundColor: 'var(--studio-bg-panel)',
         borderColor: 'var(--studio-border)',
       }}
     >
-      <input
-        ref={insertInputRef}
-        type="file"
-        multiple
-        accept=".png,.webp,.jpg,.jpeg,image/png,image/webp,image/jpeg"
-        className="hidden"
-        onChange={(e) => {
-          void handleInsertImageFiles(e.target.files);
-          e.target.value = '';
-        }}
-      />
-
-      {/* Playback, Duration & Frame Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-1">
+      {/* Top Timeline Transport & Order Controls */}
+      <div className="flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onTogglePlay}
-            className="px-1.5 py-0.5 rounded border flex items-center gap-1 cursor-pointer"
-            style={panelInputBg}
+            className="px-2 py-0.5 rounded font-semibold flex items-center gap-1 cursor-pointer"
+            style={{
+              backgroundColor: playing ? '#f43f5e' : 'var(--studio-accent)',
+              color: playing ? '#fff' : 'var(--studio-accent-text)',
+            }}
           >
-            {playing ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
-            <span>{playing ? 'Pausa' : 'Play'}</span>
+            {playing ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            <span>{playing ? 'Pausar' : 'Reproducir'}</span>
           </button>
-          <span className="font-mono tabular-nums opacity-75">
-            {activeIndex + 1}/{session.frames.length} · {totalMs}ms
+          <span className="font-mono tabular-nums text-[9px] opacity-80">
+            F{activeIndex + 1}/{session.frames.length} · {totalMs}ms
           </span>
         </div>
 
         <div className="flex items-center gap-1">
-          {activeFrame && (
-            <label className="flex items-center gap-0.5 text-[8.5px]" title="Duración del frame (ms)">
-              <span className="opacity-70">ms:</span>
-              <input
-                type="number"
-                min={20}
-                max={3000}
-                step={10}
-                value={activeFrame.delayMs || 100}
-                onChange={(e) => {
-                  const ms = Math.max(20, Math.min(3000, Number(e.target.value) || 100));
-                  const next = session.frames.map((f, i) =>
-                    i === activeIndex ? { ...f, delayMs: ms } : f
-                  );
-                  onChangeSession({ ...session, frames: next });
-                }}
-                className="w-11 rounded px-1 py-0.5 border font-mono tabular-nums text-[9px]"
-                style={panelInputBg}
-              />
-            </label>
-          )}
-
           <button
             type="button"
-            disabled={activeIndex <= 0}
             onClick={() => handleMoveFrame(activeIndex, -1)}
-            title="Reordenar a la izquierda"
-            className="p-0.5 rounded border disabled:opacity-35 cursor-pointer"
+            disabled={activeIndex <= 0}
+            title="Mover frame a la izquierda"
+            className="p-1 rounded border disabled:opacity-35 cursor-pointer"
             style={panelInputBg}
           >
             <ArrowLeft className="w-3 h-3" />
           </button>
           <button
             type="button"
-            disabled={activeIndex >= session.frames.length - 1}
             onClick={() => handleMoveFrame(activeIndex, 1)}
-            title="Reordenar a la derecha"
-            className="p-0.5 rounded border disabled:opacity-35 cursor-pointer"
+            disabled={activeIndex >= session.frames.length - 1}
+            title="Mover frame a la derecha"
+            className="p-1 rounded border disabled:opacity-35 cursor-pointer"
             style={panelInputBg}
           >
             <ArrowRight className="w-3 h-3" />
@@ -238,61 +217,99 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
           <button
             type="button"
             onClick={() => handleDuplicateFrame(activeIndex)}
-            title="Duplicar frame"
-            className="p-0.5 rounded border text-sky-300 cursor-pointer"
+            title="Duplicar frame activo"
+            className="p-1 rounded border cursor-pointer"
             style={panelInputBg}
           >
-            <Copy className="w-3 h-3" />
+            <Copy className="w-3 h-3 text-sky-400" />
           </button>
           <button
             type="button"
             onClick={() => insertInputRef.current?.click()}
-            title="Insertar frame desde imagen"
-            className="p-0.5 rounded border text-emerald-400 cursor-pointer"
+            title="Insertar frame(s) desde imagen"
+            className="p-1 rounded border cursor-pointer"
             style={panelInputBg}
           >
-            <Plus className="w-3 h-3" />
+            <Plus className="w-3 h-3 text-emerald-400" />
           </button>
           <button
             type="button"
-            disabled={session.frames.length <= 1}
             onClick={() => handleDeleteFrame(activeIndex)}
-            title="Eliminar frame"
-            className="p-0.5 rounded border text-rose-400 disabled:opacity-35 cursor-pointer"
+            title="Eliminar frame activo"
+            className="p-1 rounded border cursor-pointer"
             style={panelInputBg}
           >
-            <Trash2 className="w-3 h-3" />
+            <Trash2 className="w-3 h-3 text-rose-400" />
           </button>
+          <input
+            ref={insertInputRef}
+            type="file"
+            multiple
+            accept="image/png,image/webp,image/jpeg,image/jpg,image/gif"
+            className="hidden"
+            onChange={(e) => {
+              handleInsertImageFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
         </div>
       </div>
 
-      {/* Frames Strip */}
-      <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+      {/* Active Frame Duration */}
+      {activeFrame && (
+        <div className="flex items-center justify-between gap-2 text-[9px]">
+          <span className="truncate opacity-80">
+            {activeFrame.name || `Frame ${activeIndex + 1}`} ({activeFrame.width}×{activeFrame.height})
+          </span>
+          <label className="flex items-center gap-1 shrink-0">
+            <span className="opacity-70">Duración (ms):</span>
+            <input
+              type="number"
+              min={20}
+              max={2000}
+              step={10}
+              value={activeFrame.delayMs || 100}
+              onChange={(e) => handleChangeDuration(activeIndex, Number(e.target.value))}
+              className="w-14 px-1 py-0.5 rounded border text-center font-mono tabular-nums"
+              style={panelInputBg}
+            />
+          </label>
+        </div>
+      )}
+
+      {/* Horizontal Frames Strip — Clean Reference Previews Only */}
+      <div className="flex items-stretch gap-1 overflow-x-auto pb-1">
         {session.frames.map((fr, idx) => {
-          const grp = groups.find((g) => g.id === fr.groupId);
+          const isActive = idx === activeIndex;
           const isChecked = selectedFrameIds.includes(fr.id);
+          const grp = groups.find((g) => g.frameIds.includes(fr.id));
+
           return (
             <div
               key={fr.id}
               onClick={(e) => {
-                if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                if (e.shiftKey || e.ctrlKey) {
                   toggleSelectFrame(fr.id);
                 } else {
                   onSelectIndex(idx);
                 }
               }}
-              className="shrink-0 rounded border overflow-hidden relative cursor-pointer flex flex-col"
+              title={`Frame #${idx + 1} (${fr.delayMs}ms) · Shift+Clic para seleccionar`}
+              className="shrink-0 w-[64px] rounded border flex flex-col cursor-pointer relative overflow-hidden"
               style={{
-                width: 44,
-                borderColor: isChecked
-                  ? '#facc15'
-                  : idx === activeIndex
+                backgroundColor: isActive
+                  ? 'color-mix(in srgb, var(--studio-accent) 18%, var(--studio-bg-card))'
+                  : 'var(--studio-bg-card)',
+                borderColor: isActive
                   ? 'var(--studio-accent)'
-                  : grp?.color || 'var(--studio-border)',
-                backgroundColor: '#090d16',
+                  : isChecked
+                  ? '#facc15'
+                  : grp
+                  ? grp.color
+                  : 'var(--studio-border)',
               }}
             >
-              <div className="w-full h-9 relative flex items-center justify-center">
+              <div className="relative h-12 w-full flex items-center justify-center bg-slate-950/80 overflow-hidden p-0.5">
                 <img
                   src={fr.dataUrl}
                   alt={fr.name || `F${idx + 1}`}
@@ -307,15 +324,14 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
                   title="Seleccionar frame para agrupar"
                   className="absolute top-0.5 left-0.5 w-2.5 h-2.5 cursor-pointer"
                 />
-                <span className="absolute bottom-0 right-0.5 text-[7.5px] font-mono text-white/80">
-                  {idx + 1}
-                </span>
               </div>
+
               <div
-                className="px-0.5 py-0.5 text-[7.5px] font-mono tabular-nums text-center truncate border-t border-slate-800/80"
-                style={{ backgroundColor: grp ? `${grp.color}25` : 'rgba(15,23,42,0.75)' }}
+                className="px-1 py-0.5 text-[8px] font-mono tabular-nums flex items-center justify-between gap-0.5 border-t border-slate-800/80"
+                style={{ backgroundColor: grp ? `${grp.color}25` : 'rgba(15,23,42,0.85)' }}
               >
-                {fr.delayMs}ms
+                <span className="text-slate-200 font-semibold">F{idx + 1}</span>
+                <span className="opacity-65">{fr.delayMs}ms</span>
               </div>
             </div>
           );
@@ -351,7 +367,7 @@ export const ReferenceTimelineStrip: React.FC<ReferenceTimelineStripProps> = ({
           style={panelInputBg}
         >
           <FolderPlus className="w-3 h-3 text-sky-400" />
-          <span>Agrupar ({selectedFrameIds.length || 1})</span>
+          <span>Agrupar ({selectedIndices.length || 1})</span>
         </button>
       </div>
 

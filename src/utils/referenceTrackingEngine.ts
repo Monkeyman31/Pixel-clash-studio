@@ -1,10 +1,9 @@
 import {
-  DummiePose,
   FrameTrackingReport,
   LearnedPartCorrection,
   LocalRecognitionMemory,
   MotionReferenceFrame,
-  PoseCandidateSolution,
+  ReferenceCandidateSolution,
   ReferenceLandmarkId,
   TrackedBodyPartId,
   TrackedPartObservation,
@@ -12,11 +11,10 @@ import {
 } from '../types';
 import {
   analyzeReferenceFrameLandmarks,
-  buildDummiePoseFromReference,
   computeReferenceAnalysisData,
-} from './dummieReferenceEngine';
+} from './referenceAnalysisEngine';
 
-const LOCAL_LEARNING_STORAGE_KEY = 'pixelclash_dummie_local_learning_v1';
+const LOCAL_LEARNING_STORAGE_KEY = 'pixelclash_ref_local_learning_v1';
 
 export interface DetailedPartCatalogMeta {
   partId: TrackedBodyPartId;
@@ -102,11 +100,11 @@ function detectBackgroundColor(grid: (string | null)[][]): string | null {
 
 export interface LocalPixelSignature {
   dominantRgb: [number, number, number];
-  pixelMass: number; // 0..1 fill ratio inside local window
-  aspectRatio: number; // local fg width / height
+  pixelMass: number;
+  aspectRatio: number;
   fgPixels: number;
-  centroidX: number; // normalized 0..1
-  centroidY: number; // normalized 0..1
+  centroidX: number;
+  centroidY: number;
 }
 
 export function sampleLocalPixelSignature(
@@ -364,7 +362,6 @@ export function detectDetailedFrameParts(
     ...(frame.landmarks || {}),
   };
 
-  // Preserve manual pins if re-analyzing unless seed explicitly explores variations
   const existingMap = new Map<string, TrackedPartObservation>();
   for (const prevPart of frame.trackedParts || []) {
     existingMap.set(prevPart.partId, prevPart);
@@ -376,7 +373,6 @@ export function detectDetailedFrameParts(
   const getLandmarkForPart = (meta: DetailedPartCatalogMeta): ReferenceLandmarkId | undefined => {
     if (!meta.mappedLandmark) return undefined;
     if (!leftIsFront) return meta.mappedLandmark;
-    // Flip L/R when character faces left so Brazo delantero follows front arm visually
     const flipMap: Partial<Record<ReferenceLandmarkId, ReferenceLandmarkId>> = {
       shoulder_r: 'shoulder_l',
       elbow_r: 'elbow_l',
@@ -421,7 +417,6 @@ export function detectDetailedFrameParts(
         Boolean(landmarks.tail_tip) ||
         (frame.manualTags || []).some((t) => t.category === 'tail');
       if (!hasTailHint) {
-        // Probe behind pelvis for tail mass
         const probeX = Math.max(0.06, Math.min(0.94, pelvisPt.x + (leftIsFront ? 0.16 : -0.16)));
         const probeY = Math.max(0.1, Math.min(0.92, pelvisPt.y + 0.06));
         const tailProbe = sampleLocalPixelSignature(frame.grid, probeX, probeY, 0.055);
@@ -454,7 +449,6 @@ export function detectDetailedFrameParts(
     } else if (lmId && landmarks[lmId]) {
       nx = landmarks[lmId]!.x;
       ny = landmarks[lmId]!.y;
-      // Offset thigh & calf centers slightly along bone midpoint so thigh vs knee/calf stay separated
       if (meta.partId.startsWith('thigh_') && landmarks[lmId === 'hip_r' ? 'knee_r' : 'knee_l']) {
         const knee = landmarks[lmId === 'hip_r' ? 'knee_r' : 'knee_l']!;
         nx = nx * 0.62 + knee.x * 0.38;
@@ -474,7 +468,6 @@ export function detectDetailedFrameParts(
       }
     }
 
-    // Apply Local Recognition Memory learned corrections if available
     const learned = learningMemory?.corrections[meta.partId];
     if (learned && learned.correctionCount > 0) {
       const strength = Math.min(1, 0.45 + learned.correctionCount * 0.18);
@@ -482,7 +475,6 @@ export function detectDetailedFrameParts(
       ny = Math.max(0.03, Math.min(0.97, ny + learned.avgOffsetY * strength));
     }
 
-    // Apply attempt exploration shift if retrying
     if (attemptSeed > 0) {
       const jit = deterministicSeedJitter(attemptSeed, idx + 1);
       nx = Math.max(0.03, Math.min(0.97, nx + jit.dx));
@@ -491,20 +483,17 @@ export function detectDetailedFrameParts(
 
     const sig = sampleLocalPixelSignature(frame.grid, nx, ny, 0.058);
 
-    // Refine slightly toward local foreground centroid if right on edge of silhouette
     if (sig.fgPixels > 2 && attemptSeed === 0) {
       nx = Number((nx * 0.65 + sig.centroidX * 0.35).toFixed(3));
       ny = Number((ny * 0.65 + sig.centroidY * 0.35).toFixed(3));
     }
 
-    // Compute confidence from foreground support + color match with learned memory + arm/leg occlusion check
     let conf = 0.35 + Math.min(0.5, sig.pixelMass * 0.95);
     if (sig.fgPixels === 0) conf = 0.24;
     if (learned) {
       const colorBonus = rgbSimilarity(sig.dominantRgb, learned.learnedRgb) * 0.18;
       conf = Math.min(0.98, conf + colorBonus);
     }
-    // Slight uncertainty when rear arm/leg sits very close to torso or front pair
     if (meta.partId.endsWith('_back')) {
       const frontId = meta.partId.replace('_back', '_front');
       const frontExisting = parts.find((p) => p.partId === frontId);
@@ -532,7 +521,6 @@ export function detectDetailedFrameParts(
     });
   });
 
-  // Include user's Custom Tags ("Partes personalizadas")
   for (const tag of frame.manualTags || []) {
     if (tag.category === 'tail') continue;
     const customId = `custom:${tag.id}`;
@@ -560,7 +548,6 @@ export function detectDetailedFrameParts(
 
 // =========================================================
 // PERSISTENT IDENTITY MULTI-FRAME PROPAGATOR
-// Tracks using: Shape (aspect), Color (RGB), Position, Volume (mass), Continuity
 // =========================================================
 function trackPartToFrame(
   part: TrackedPartObservation,
@@ -575,10 +562,17 @@ function trackPartToFrame(
   let predX = prevPart.x + velX;
   let predY = prevPart.y + velY;
 
+  const targetLm = part.mappedLandmark ? targetFrame.landmarks[part.mappedLandmark] : undefined;
+  if (targetLm) {
+    const lmBlend = part.manuallyPinned ? 0.35 : 0.62;
+    predX = predX * (1 - lmBlend) + targetLm.x * lmBlend;
+    predY = predY * (1 - lmBlend) + targetLm.y * lmBlend;
+  }
+
   const learned = learningMemory?.corrections[part.partId];
   if (learned && learned.correctionCount > 0) {
-    predX += learned.avgOffsetX * 0.25;
-    predY += learned.avgOffsetY * 0.25;
+    predX += learned.avgOffsetX * 0.3;
+    predY += learned.avgOffsetY * 0.3;
   }
 
   predX = Math.max(0.04, Math.min(0.96, predX));
@@ -592,8 +586,13 @@ function trackPartToFrame(
       ]
     : part.dominantRgb;
 
-  const searchRadius = part.partId.includes('hand') || part.partId.includes('foot') ? 0.14 : 0.105;
-  const maxDist = Math.max(0.08, searchRadius * 1.45);
+  const isExtremity =
+    part.partId.includes('hand') ||
+    part.partId.includes('foot') ||
+    part.partId.includes('forearm') ||
+    part.partId.includes('calf');
+  const searchRadius = isExtremity ? 0.165 : 0.115;
+  const maxDist = Math.max(0.1, searchRadius * 1.5);
   const steps = [-1, -0.5, 0, 0.5, 1];
 
   let bestX = predX;
@@ -601,40 +600,55 @@ function trackPartToFrame(
   let bestScore = -1;
   let bestSig = sampleLocalPixelSignature(targetFrame.grid, predX, predY, 0.058);
 
-  for (const sx of steps) {
-    for (const sy of steps) {
-      const cx = Math.max(0.03, Math.min(0.97, predX + sx * searchRadius));
-      const cy = Math.max(0.03, Math.min(0.97, predY + sy * searchRadius));
-      const sig = sampleLocalPixelSignature(targetFrame.grid, cx, cy, 0.058);
+  const anchors: { ax: number; ay: number }[] = [{ ax: predX, ay: predY }];
+  if (targetLm && Math.hypot(targetLm.x - predX, targetLm.y - predY) > 0.03) {
+    anchors.push({ ax: targetLm.x, ay: targetLm.y });
+  }
 
-      const dist = Math.hypot(cx - predX, cy - predY);
-      const continuity = Math.max(0, 1 - dist / maxDist);
-      const colorSim = sig.fgPixels > 0 ? rgbSimilarity(sig.dominantRgb, targetRgb) : 0.12;
-      const massBase = Math.max(0.15, part.pixelMass);
-      const massSim =
-        sig.fgPixels > 0 ? Math.max(0, 1 - Math.abs(sig.pixelMass - part.pixelMass) / massBase) : 0;
-      const aspectBase = Math.max(0.5, part.aspectRatio);
-      const aspectSim =
-        sig.fgPixels > 0
-          ? Math.max(0, 1 - Math.abs(sig.aspectRatio - part.aspectRatio) / aspectBase)
-          : 0.2;
+  for (const anchor of anchors) {
+    for (const sx of steps) {
+      for (const sy of steps) {
+        const cx = Math.max(0.03, Math.min(0.97, anchor.ax + sx * searchRadius));
+        const cy = Math.max(0.03, Math.min(0.97, anchor.ay + sy * searchRadius));
+        const sig = sampleLocalPixelSignature(targetFrame.grid, cx, cy, 0.058);
 
-      const fgGate = sig.fgPixels === 0 ? 0.25 : 1;
-      const score =
-        (0.34 * continuity + 0.3 * colorSim + 0.2 * massSim + 0.16 * aspectSim) * fgGate;
+        const dist = Math.hypot(cx - predX, cy - predY);
+        const continuity = Math.max(0, 1 - dist / maxDist);
+        const lmAffinity = targetLm
+          ? Math.max(0, 1 - Math.hypot(cx - targetLm.x, cy - targetLm.y) / maxDist)
+          : continuity;
+        const colorSim = sig.fgPixels > 0 ? rgbSimilarity(sig.dominantRgb, targetRgb) : 0.12;
+        const massBase = Math.max(0.15, part.pixelMass);
+        const massSim =
+          sig.fgPixels > 0 ? Math.max(0, 1 - Math.abs(sig.pixelMass - part.pixelMass) / massBase) : 0;
+        const aspectBase = Math.max(0.5, part.aspectRatio);
+        const aspectSim =
+          sig.fgPixels > 0
+            ? Math.max(0, 1 - Math.abs(sig.aspectRatio - part.aspectRatio) / aspectBase)
+            : 0.2;
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestX = sig.fgPixels > 2 ? cx * 0.55 + sig.centroidX * 0.45 : cx;
-        bestY = sig.fgPixels > 2 ? cy * 0.55 + sig.centroidY * 0.45 : cy;
-        bestSig = sig;
+        const fgGate = sig.fgPixels === 0 ? 0.2 : 1;
+        const score =
+          (0.24 * continuity +
+            0.22 * lmAffinity +
+            0.26 * colorSim +
+            0.16 * massSim +
+            0.12 * aspectSim) *
+          fgGate;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = sig.fgPixels > 2 ? cx * 0.45 + sig.centroidX * 0.55 : cx;
+          bestY = sig.fgPixels > 2 ? cy * 0.45 + sig.centroidY * 0.55 : cy;
+          bestSig = sig;
+        }
       }
     }
   }
 
   const confidence = Number(Math.max(0.18, Math.min(0.97, bestScore)).toFixed(2));
   return {
-    ...part, // Keeps persistentRole, partId, label, color, mappedLandmark LOCKED!
+    ...part,
     x: Number(bestX.toFixed(3)),
     y: Number(bestY.toFixed(3)),
     dominantRgb: bestSig.dominantRgb,
@@ -658,7 +672,8 @@ export function propagatePartsAcrossSequence(
 
   const applyPartsToFrame = (
     fr: MotionReferenceFrame,
-    parts: TrackedPartObservation[]
+    parts: TrackedPartObservation[],
+    idx: number
   ): MotionReferenceFrame => {
     const nextLandmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>> = {
       ...fr.landmarks,
@@ -683,18 +698,15 @@ export function propagatePartsAcrossSequence(
     updated.analysis = computeReferenceAnalysisData(
       updated.grid,
       updated.landmarks,
-      null,
-      null,
+      idx > 0 ? out[idx - 1] : null,
+      idx < out.length - 1 ? out[idx + 1] : null,
       out
     );
-    updated.pose = buildDummiePoseFromReference(updated, updated.pose);
     return updated;
   };
 
-  // Lock anchor frame
-  out[safeAnchor] = applyPartsToFrame(out[safeAnchor], anchorParts);
+  out[safeAnchor] = applyPartsToFrame(out[safeAnchor], anchorParts, safeAnchor);
 
-  // Forward propagation: anchor + 1 .. end
   for (let i = safeAnchor + 1; i < out.length; i++) {
     const prevParts = out[i - 1].trackedParts || anchorParts;
     const prevPrevParts = i - 2 >= safeAnchor ? out[i - 2].trackedParts || null : null;
@@ -706,10 +718,9 @@ export function propagatePartsAcrossSequence(
       const prevPrev = prevPrevParts?.find((p) => p.partId === prevPart.partId) || null;
       return trackPartToFrame(prevPart, prevPart, prevPrev, out[i], learningMemory);
     });
-    out[i] = applyPartsToFrame(out[i], nextParts);
+    out[i] = applyPartsToFrame(out[i], nextParts, i);
   }
 
-  // Backward propagation: anchor - 1 .. 0
   for (let i = safeAnchor - 1; i >= 0; i--) {
     const nextParts = out[i + 1].trackedParts || anchorParts;
     const nextNextParts = i + 2 <= safeAnchor ? out[i + 2].trackedParts || null : null;
@@ -721,7 +732,7 @@ export function propagatePartsAcrossSequence(
       const nextNext = nextNextParts?.find((p) => p.partId === nextPart.partId) || null;
       return trackPartToFrame(nextPart, nextPart, nextNext, out[i], learningMemory);
     });
-    out[i] = applyPartsToFrame(out[i], prevTracked);
+    out[i] = applyPartsToFrame(out[i], prevTracked, i);
   }
 
   return out;
@@ -729,7 +740,6 @@ export function propagatePartsAcrossSequence(
 
 // =========================================================
 // MULTIPLE CANDIDATE SOLUTIONS (Opción A / B / C)
-// Used for "Generar otro intento", "Generar variante", "Reanalizar"
 // =========================================================
 function swapSideLandmarks(
   lm: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>,
@@ -761,9 +771,8 @@ export function generateCandidateSolutions(
   prevFrame: MotionReferenceFrame | null,
   nextFrame: MotionReferenceFrame | null,
   learningMemory?: LocalRecognitionMemory,
-  attemptSeed = 0,
-  baseTemplate?: DummiePose
-): PoseCandidateSolution[] {
+  attemptSeed = 0
+): ReferenceCandidateSolution[] {
   const detectedA = detectDetailedFrameParts(frame, learningMemory, attemptSeed);
   const lmA: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>> = {
     ...detectedA.landmarks,
@@ -774,7 +783,6 @@ export function generateCandidateSolutions(
     }
   }
 
-  // Smooth Option A slightly toward neighbor midpoint if previous & next exist
   if (prevFrame && nextFrame) {
     const keys: ReferenceLandmarkId[] = ['hand_l', 'hand_r', 'foot_l', 'foot_r'];
     for (const k of keys) {
@@ -790,19 +798,9 @@ export function generateCandidateSolutions(
     }
   }
 
-  const poseA = buildDummiePoseFromReference({ ...frame, landmarks: lmA }, baseTemplate);
-
-  // Option B: Crossed-limb depth reversal (Front/Back arm or leg swap)
   const swapLegsToo = attemptSeed % 2 === 1;
   const lmB = swapSideLandmarks(lmA, true, swapLegsToo);
-  const poseB = buildDummiePoseFromReference({ ...frame, landmarks: lmB }, baseTemplate);
-  if (poseB.bones.arm_l && poseB.bones.arm_r) {
-    const tmpDepth = poseB.bones.arm_l.depthOffset;
-    poseB.bones.arm_l.depthOffset = poseB.bones.arm_r.depthOffset;
-    poseB.bones.arm_r.depthOffset = tmpDepth;
-  }
 
-  // Option C: Dynamic silhouette reach + foreshortening boost
   const lmC: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>> = { ...lmA };
   const bbox = frame.analysis?.silhouetteBBox || { minX: 0.25, minY: 0.12, maxX: 0.75, maxY: 0.92 };
   const pelvisX = lmC.pelvis?.x ?? 0.5;
@@ -825,8 +823,6 @@ export function generateCandidateSolutions(
       y: lmC.foot_r.y,
     };
   }
-  const poseC = buildDummiePoseFromReference({ ...frame, landmarks: lmC }, baseTemplate);
-  poseC.bones.chest.ry = Math.max(-45, Math.min(45, poseC.bones.chest.ry + (attemptSeed % 2 === 0 ? 14 : -14)));
 
   const baseConf = detectedA.report.overallConfidence || frame.confidence || 0.65;
 
@@ -837,7 +833,6 @@ export function generateCandidateSolutions(
       strategy: 'Prioriza firmas cromáticas, memoria local y trayectoria temporal.',
       confidence: Number(Math.min(0.97, baseConf + 0.05).toFixed(2)),
       landmarks: lmA,
-      pose: poseA,
       previewNote: `${detectedA.report.hitsCount} aciertos · ${detectedA.report.doubtsCount} dudas`,
     },
     {
@@ -848,16 +843,14 @@ export function generateCandidateSolutions(
         : 'Invierte brazo delantero/trasero para poses con cruce.',
       confidence: Number(Math.max(0.42, baseConf - 0.08).toFixed(2)),
       landmarks: lmB,
-      pose: poseB,
       previewNote: swapLegsToo ? 'Cruce brazos + piernas' : 'Cruce brazos L/R',
     },
     {
       id: 'C',
       title: 'Opción C · Silueta Dinámica',
-      strategy: 'Extiende extremos hacia el contorno máximo y acentúa escorzo.',
+      strategy: 'Extiende extremos hacia el contorno máximo y equilibra postura.',
       confidence: Number(Math.max(0.4, baseConf - 0.11).toFixed(2)),
       landmarks: lmC,
-      pose: poseC,
       previewNote: `Extensión dinámica #${attemptSeed + 1}`,
     },
   ];

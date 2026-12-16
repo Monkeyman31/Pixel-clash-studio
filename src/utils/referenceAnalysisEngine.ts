@@ -1,23 +1,16 @@
 import {
-  DummieBoneState,
-  DummiePose,
-  DummieSketchShape,
   Frame,
-  MotionFrameAnalysis,
   MotionReferenceFrame,
   MotionReferenceSourceMode,
-  MotionTransferAdaptationMode,
-  MotionTransferOptions,
   ReferenceAnalysisData,
   ReferenceAnalysisLayerCommitPayload,
-  ReferenceAnalysisLayerFlags,
   ReferenceBodyMassRegion,
   ReferenceFrameGroup,
   ReferenceLandmarkId,
   ReferenceLayerGenerationMode,
   ReferenceLayerSubKind,
-  ReferenceManualTag,
   ReferenceReconstructedNode,
+  ReferenceSketchShape,
   SpritesheetCellConfig,
   SpritesheetDetectedRegion,
   SpritesheetManualGrid,
@@ -31,9 +24,7 @@ import {
   detectSpritesheetCandidate,
   rgbaBufferToPixelGrid,
   rgbaToDataUrl,
-  sliceRgbaToSpritesheetResult,
 } from './fileImporter';
-import { clamp25DCameraAngles, cloneDummiePose, createPresetDummiePose } from './dummie25dEngine';
 import { getTiledStore } from './tiledImageEngine';
 
 export interface ImportedReferenceSession {
@@ -152,7 +143,7 @@ function rgbaBufferToScaledPreviewGrid(
 // =========================================================
 // ANIMATED WEBP DECODER (via WebCodecs ImageDecoder when supported)
 // =========================================================
-async function tryDecodeAnimatedWebp(
+export async function tryDecodeAnimatedWebp(
   file: File
 ): Promise<{ width: number; height: number; frames: { rgba: Uint8ClampedArray; delayMs: number }[] } | null> {
   try {
@@ -335,7 +326,7 @@ function generateSilhouetteMaskDataUrl(
 // =========================================================
 export function analyzeReferenceFrameLandmarks(grid: (string | null)[][]): {
   landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>;
-  sketchShapes: DummieSketchShape[];
+  sketchShapes: ReferenceSketchShape[];
   confidence: number;
 } {
   const { w, h, mask, minX, maxX, minY, maxY, fgCount } = buildForegroundMask(grid);
@@ -428,15 +419,13 @@ export function analyzeReferenceFrameLandmarks(grid: (string | null)[][]): {
     };
   };
 
-  const headReg = sampleRegion(0.02, 0.2);
-  const neckReg = sampleRegion(0.2, 0.27);
-  const chestReg = sampleRegion(0.27, 0.44);
-  const pelvisReg = sampleRegion(0.45, 0.58);
-  const kneeReg = sampleRegion(0.64, 0.78);
-  const footReg = sampleRegion(0.84, 0.99);
+  const chestReg = sampleRegion(0.24, 0.43);
+  const headReg = sampleRegion(0.02, 0.21);
+  const neckReg = sampleRegion(0.18, 0.27);
+  const pelvisReg = sampleRegion(0.43, 0.58);
+  const footReg = sampleRegion(0.82, 0.99);
 
-  // Split left/right lower-body mass around pelvis center for leg detection
-  const splitLower = (t0: number, t1: number) => {
+  const splitLower = (t0: number, t1: number, findExtremity: boolean) => {
     const y0 = Math.max(minY, Math.floor(minY + bboxH * t0));
     const y1 = Math.min(maxY, Math.ceil(minY + bboxH * t1));
     const midPx = pelvisReg.cx * w;
@@ -446,6 +435,13 @@ export function analyzeReferenceFrameLandmarks(grid: (string | null)[][]): {
     let rSumX = 0;
     let rSumY = 0;
     let rCnt = 0;
+    let lBestDist = -1;
+    let lExtX = pelvisReg.cx * w - bboxW * 0.14;
+    let lExtY = (y0 + y1) * 0.5;
+    let rBestDist = -1;
+    let rExtX = pelvisReg.cx * w + bboxW * 0.14;
+    let rExtY = (y0 + y1) * 0.5;
+
     for (let y = y0; y <= y1; y++) {
       for (let x = minX; x <= maxX; x++) {
         if (!isFg(x, y)) continue;
@@ -453,44 +449,87 @@ export function analyzeReferenceFrameLandmarks(grid: (string | null)[][]): {
           lSumX += x;
           lSumY += y;
           lCnt++;
+          const d = Math.hypot(x - midPx, y - pelvisReg.cy * h);
+          if (d > lBestDist) {
+            lBestDist = d;
+            lExtX = x;
+            lExtY = y;
+          }
         } else {
           rSumX += x;
           rSumY += y;
           rCnt++;
+          const d = Math.hypot(x - midPx, y - pelvisReg.cy * h);
+          if (d > rBestDist) {
+            rBestDist = d;
+            rExtX = x;
+            rExtY = y;
+          }
         }
       }
     }
+    const avgLx = lCnt > 0 ? lSumX / lCnt : Math.max(0.05 * w, midPx - bboxW * 0.18);
+    const avgLy = lCnt > 0 ? lSumY / lCnt : (y0 + y1) * 0.5;
+    const avgRx = rCnt > 0 ? rSumX / rCnt : Math.min(0.95 * w, midPx + bboxW * 0.18);
+    const avgRy = rCnt > 0 ? rSumY / rCnt : (y0 + y1) * 0.5;
+
     return {
-      lx: lCnt > 0 ? lSumX / lCnt / w : Math.max(0.05, pelvisReg.cx - 0.08),
-      ly: lCnt > 0 ? lSumY / lCnt / h : ((y0 + y1) * 0.5) / h,
-      rx: rCnt > 0 ? rSumX / rCnt / w : Math.min(0.95, pelvisReg.cx + 0.08),
-      ry: rCnt > 0 ? rSumY / rCnt / h : ((y0 + y1) * 0.5) / h,
+      lx: (findExtremity && lCnt > 0 ? avgLx * 0.45 + lExtX * 0.55 : avgLx) / w,
+      ly: (findExtremity && lCnt > 0 ? avgLy * 0.45 + lExtY * 0.55 : avgLy) / h,
+      rx: (findExtremity && rCnt > 0 ? avgRx * 0.45 + rExtX * 0.55 : avgRx) / w,
+      ry: (findExtremity && rCnt > 0 ? avgRy * 0.45 + rExtY * 0.55 : avgRy) / h,
     };
   };
 
-  const knees = splitLower(0.64, 0.78);
-  const feet = splitLower(0.85, 0.99);
+  const armBandTop = Math.max(minY, Math.floor(minY + bboxH * 0.04));
+  const armBandBot = Math.min(maxY, Math.ceil(minY + bboxH * 0.64));
+  const chestMidPx = chestReg.cx * w;
+  let armLeftScore = -1;
+  let armLeftPt = { x: Math.max(0.05, chestReg.cx - 0.16), y: chestReg.cy + 0.08 };
+  let armRightScore = -1;
+  let armRightPt = { x: Math.min(0.95, chestReg.cx + 0.16), y: chestReg.cy + 0.08 };
 
-  const torsoHalfW = Math.max(0.06, Math.min(0.18, pelvisReg.widthNorm * 0.42));
-  const shoulderL = { x: Math.max(0.04, chestReg.cx - torsoHalfW), y: chestReg.cy - 0.03 };
-  const shoulderR = { x: Math.min(0.96, chestReg.cx + torsoHalfW), y: chestReg.cy - 0.03 };
+  for (let y = armBandTop; y <= armBandBot; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (!isFg(x, y)) continue;
+      const dxNorm = (x - chestMidPx) / Math.max(8, bboxW);
+      const dyNorm = (y - chestReg.cy * h) / Math.max(8, bboxH);
+      const radial = Math.hypot(dxNorm, dyNorm * 0.85);
+      const nearHeadCore = Math.abs(dxNorm) < 0.16 && y < minY + bboxH * 0.22;
+      if (nearHeadCore) continue;
+      if (x < chestMidPx && radial > armLeftScore) {
+        armLeftScore = radial;
+        armLeftPt = { x: x / w, y: y / h };
+      } else if (x > chestMidPx && radial > armRightScore) {
+        armRightScore = radial;
+        armRightPt = { x: x / w, y: y / h };
+      }
+    }
+  }
 
-  const armReachReg = sampleRegion(0.22, 0.6);
+  const knees = splitLower(0.54, 0.82, true);
+  const feet = splitLower(0.76, 0.99, true);
+
+  const torsoHalfW = Math.max(0.055, Math.min(0.2, chestReg.widthNorm * 0.34));
+  const shoulderL = { x: Math.max(0.04, chestReg.cx - torsoHalfW), y: chestReg.cy - 0.025 };
+  const shoulderR = { x: Math.min(0.96, chestReg.cx + torsoHalfW), y: chestReg.cy - 0.025 };
+
+  const armReachReg = sampleRegion(0.2, 0.6);
   const handL = {
-    x: Math.min(shoulderL.x - 0.03, armReachReg.leftX),
-    y: armReachReg.leftY,
+    x: armLeftScore > 0.18 ? armLeftPt.x : Math.min(shoulderL.x - 0.03, armReachReg.leftX),
+    y: armLeftScore > 0.18 ? armLeftPt.y : armReachReg.leftY,
   };
   const handR = {
-    x: Math.max(shoulderR.x + 0.03, armReachReg.rightX),
-    y: armReachReg.rightY,
+    x: armRightScore > 0.18 ? armRightPt.x : Math.max(shoulderR.x + 0.03, armReachReg.rightX),
+    y: armRightScore > 0.18 ? armRightPt.y : armReachReg.rightY,
   };
   const elbowL = {
-    x: (shoulderL.x + handL.x) * 0.5,
-    y: (shoulderL.y + handL.y) * 0.5 + 0.02,
+    x: (shoulderL.x + handL.x) * 0.5 - 0.015,
+    y: (shoulderL.y + handL.y) * 0.5 + 0.022,
   };
   const elbowR = {
-    x: (shoulderR.x + handR.x) * 0.5,
-    y: (shoulderR.y + handR.y) * 0.5 + 0.02,
+    x: (shoulderR.x + handR.x) * 0.5 + 0.015,
+    y: (shoulderR.y + handR.y) * 0.5 + 0.022,
   };
 
   const landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>> = {
@@ -504,15 +543,15 @@ export function analyzeReferenceFrameLandmarks(grid: (string | null)[][]): {
     shoulder_r: shoulderR,
     elbow_r: elbowR,
     hand_r: handR,
-    hip_l: { x: pelvisReg.cx - torsoHalfW * 0.55, y: pelvisReg.cy + 0.02 },
-    knee_l: { x: knees.lx, y: kneeReg.cy },
-    foot_l: { x: feet.lx, y: footReg.cy },
-    hip_r: { x: pelvisReg.cx + torsoHalfW * 0.55, y: pelvisReg.cy + 0.02 },
-    knee_r: { x: knees.rx, y: kneeReg.cy },
-    foot_r: { x: feet.rx, y: footReg.cy },
+    hip_l: { x: pelvisReg.cx - torsoHalfW * 0.58, y: pelvisReg.cy + 0.02 },
+    knee_l: { x: knees.lx, y: Math.max(pelvisReg.cy + 0.06, Math.min(footReg.cy - 0.04, knees.ly)) },
+    foot_l: { x: feet.lx, y: Math.max(pelvisReg.cy + 0.14, feet.ly) },
+    hip_r: { x: pelvisReg.cx + torsoHalfW * 0.58, y: pelvisReg.cy + 0.02 },
+    knee_r: { x: knees.rx, y: Math.max(pelvisReg.cy + 0.06, Math.min(footReg.cy - 0.04, knees.ry)) },
+    foot_r: { x: feet.rx, y: Math.max(pelvisReg.cy + 0.14, feet.ry) },
   };
 
-  const sketchShapes: DummieSketchShape[] = [];
+  const sketchShapes: ReferenceSketchShape[] = [];
   const density = fgCount / Math.max(1, bboxW * bboxH);
   const confidence = Math.max(0.45, Math.min(0.95, 0.55 + density * 0.45));
 
@@ -564,7 +603,6 @@ export function computeReferenceAnalysisData(
   const segAngle = (a: { x: number; y: number }, b: { x: number; y: number }) =>
     (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI + 90;
 
-  // Perspective Cues first so volumetric prisms reflect yaw/pitch foreshortening
   const shoulderTiltDeg = Math.round((Math.atan2(shR.y - shL.y, shR.x - shL.x) * 180) / Math.PI);
   const hipTiltDeg = Math.round((Math.atan2(hipR.y - hipL.y, hipR.x - hipL.x) * 180) / Math.PI);
   const shoulderSpan = Math.max(0.04, Math.hypot(shR.x - shL.x, shR.y - shL.y));
@@ -663,7 +701,6 @@ export function computeReferenceAnalysisData(
     };
   };
 
-  // Faceted Cranial Polygon (Loomis-inspired faceted head + jaw wedge)
   const headW = spanH * 0.072;
   const headH = spanH * 0.092;
   const headFacing = yawSign * (Math.abs(estimatedYawDeg) > 12 ? 0.35 : 0.12);
@@ -692,7 +729,6 @@ export function computeReferenceAnalysisData(
     axisTo: { x: head.x + headW * 0.7, y: head.y - headH * 0.08 },
   };
 
-  // Ribcage Trapezoidal Prism (Shoulder line to waist)
   const waistMid = {
     x: chest.x + (pelvis.x - chest.x) * 0.62,
     y: chest.y + (pelvis.y - chest.y) * 0.62,
@@ -720,7 +756,6 @@ export function computeReferenceAnalysisData(
     '#4ade80'
   );
 
-  // Pelvic Box Wedge
   const pelvHalfTop = ribBotHalf * 1.05;
   const pelvHalfBot = Math.max(spanW * 0.15, Math.abs(hipR.x - hipL.x) * 0.78);
   const pelvH = Math.max(0.05, spanH * 0.078);
@@ -736,7 +771,6 @@ export function computeReferenceAnalysisData(
     '#22c55e'
   );
 
-  // Hands & Feet Wedge Boxes
   const makeTipBox = (
     id: string,
     label: string,
@@ -763,7 +797,6 @@ export function computeReferenceAnalysisData(
     ],
   });
 
-  // Body Mass Volumes (Prisms, Polygons, Boxes, Simplified Cylinders)
   const bodyMassRegions: ReferenceBodyMassRegion[] = [
     headMass,
     chestMass,
@@ -780,7 +813,6 @@ export function computeReferenceAnalysisData(
     makeTipBox('mass-foot-r', 'Bloque Pie D', ftR, spanH * 0.038, spanH * 0.018, '#0e7490'),
   ];
 
-  // Center of Gravity weighted by anatomical masses
   let sumMass = 0;
   let cogX = 0;
   let cogY = 0;
@@ -800,7 +832,6 @@ export function computeReferenceAnalysisData(
     Math.min(1, ((cogX - (ftL.x + ftR.x) * 0.5) / stanceSpan) * 2)
   );
 
-  // Motion Direction & Motion Points (trajectory markers)
   let dirDx = chest.x - pelvis.x + (hdR.x - chest.x) * 0.25;
   let dirDy = chest.y - pelvis.y;
   if (nextFrame?.landmarks.pelvis && prevFrame?.landmarks.pelvis) {
@@ -892,397 +923,12 @@ export function refreshSessionAnalysis(frames: MotionReferenceFrame[]): MotionRe
     const prev = idx > 0 ? frames[idx - 1] : null;
     const next = idx < frames.length - 1 ? frames[idx + 1] : null;
     const analysis = computeReferenceAnalysisData(fr.grid, fr.landmarks, prev, next, frames);
-    return {
-      ...fr,
-      analysis,
-      pose: fr.pose || buildDummiePoseFromReference({ ...fr, analysis }),
-    };
+    return { ...fr, analysis };
   });
 }
 
 // =========================================================
-// CONVERT REFERENCE LANDMARKS & SKETCH PRIMITIVES -> DUMMIE 2.5D POSE
-// =========================================================
-function angleFromSegmentDeg(
-  from: { x: number; y: number } | undefined,
-  to: { x: number; y: number } | undefined,
-  restAngleDeg: number
-): number {
-  if (!from || !to) return 0;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  if (Math.hypot(dx, dy) < 0.005) return 0;
-  const rad = Math.atan2(dy, dx);
-  const deg = (rad * 180) / Math.PI - restAngleDeg;
-  let norm = deg;
-  while (norm > 180) norm -= 360;
-  while (norm < -180) norm += 360;
-  return Math.round(norm);
-}
-
-export function buildDummiePoseFromReference(
-  frame: MotionReferenceFrame,
-  baseTemplate?: DummiePose
-): DummiePose {
-  const base = baseTemplate
-    ? cloneDummiePose(baseTemplate)
-    : createPresetDummiePose('idle');
-
-  const lm: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>> = {
-    ...frame.landmarks,
-  };
-
-  // Incorporate user-drawn Manual Tools (Box, Volume/Circle, Cylinder, Line) AND Modo Boceto Freehand strokes
-  for (const sk of frame.sketchShapes || []) {
-    let x1 = sk.x1;
-    let y1 = sk.y1;
-    let x2 = sk.x2;
-    let y2 = sk.y2;
-
-    if (sk.type === 'freehand' && sk.points && sk.points.length >= 2) {
-      x1 = sk.points[0].x;
-      y1 = sk.points[0].y;
-      x2 = sk.points[sk.points.length - 1].x;
-      y2 = sk.points[sk.points.length - 1].y;
-      let minPx = 1;
-      let maxPx = 0;
-      let minPy = 1;
-      let maxPy = 0;
-      for (const p of sk.points) {
-        if (p.x < minPx) minPx = p.x;
-        if (p.x > maxPx) maxPx = p.x;
-        if (p.y < minPy) minPy = p.y;
-        if (p.y > maxPy) maxPy = p.y;
-      }
-      // Circular freehand loop in head area -> refine head
-      const loopDist = Math.hypot(x2 - x1, y2 - y1);
-      const spanDiag = Math.hypot(maxPx - minPx, maxPy - minPy);
-      if (spanDiag > 0.03 && loopDist < spanDiag * 0.45 && (minPy + maxPy) * 0.5 < 0.36) {
-        lm.head = { x: (minPx + maxPx) * 0.5, y: (minPy + maxPy) * 0.5 };
-        continue;
-      }
-    }
-
-    const cx = (x1 + x2) * 0.5;
-    const cy = (y1 + y2) * 0.5;
-    if (sk.partHint === 'head' || ((sk.type === 'circle' || sk.type === 'volume') && cy < 0.36)) {
-      lm.head = { x: cx, y: cy };
-    } else if (sk.partHint === 'chest' || (sk.type === 'box' && cy >= 0.24 && cy <= 0.55)) {
-      lm.chest = { x: cx, y: Math.min(y1, y2) + Math.abs(y2 - y1) * 0.32 };
-      lm.pelvis = { x: cx, y: Math.max(y1, y2) };
-    } else if (sk.type === 'line' || sk.type === 'cylinder' || sk.type === 'freehand') {
-      const endY = Math.max(y1, y2);
-      const startP = y1 <= y2 ? { x: x1, y: y1 } : { x: x2, y: y2 };
-      const endP = y1 <= y2 ? { x: x2, y: y2 } : { x: x1, y: y1 };
-      const pelvisX = lm.pelvis?.x ?? 0.5;
-      // Near vertical center -> spine/torso axis hint
-      if (Math.abs(cx - pelvisX) < 0.08 && startP.y < 0.35 && endP.y > 0.42) {
-        lm.chest = startP;
-        lm.pelvis = endP;
-      } else if (endY < 0.64) {
-        if (endP.x < pelvisX) {
-          lm.shoulder_l = startP;
-          lm.hand_l = endP;
-          lm.elbow_l = { x: (startP.x + endP.x) * 0.5, y: (startP.y + endP.y) * 0.5 };
-        } else {
-          lm.shoulder_r = startP;
-          lm.hand_r = endP;
-          lm.elbow_r = { x: (startP.x + endP.x) * 0.5, y: (startP.y + endP.y) * 0.5 };
-        }
-      } else {
-        if (endP.x < pelvisX) {
-          lm.hip_l = startP;
-          lm.foot_l = endP;
-          lm.knee_l = { x: (startP.x + endP.x) * 0.5, y: (startP.y + endP.y) * 0.5 };
-        } else {
-          lm.hip_r = startP;
-          lm.foot_r = endP;
-          lm.knee_r = { x: (startP.x + endP.x) * 0.5, y: (startP.y + endP.y) * 0.5 };
-        }
-      }
-    }
-  }
-
-  // Upward bones rest at -90 deg in screen coordinates; downward bones rest at +90 deg
-  const spineAngle = angleFromSegmentDeg(lm.pelvis, lm.chest, -90);
-  const neckAngle = angleFromSegmentDeg(lm.chest, lm.head, -90) - spineAngle;
-
-  base.bones.abdomen.rz = Math.round(spineAngle * 0.45);
-  base.bones.chest.rz = Math.round(spineAngle * 0.55);
-  base.bones.neck.rz = Math.round(neckAngle * 0.5);
-  base.bones.head.rz = Math.round(neckAngle * 0.5);
-
-  const armLWorld = angleFromSegmentDeg(lm.shoulder_l, lm.elbow_l, 90);
-  const forearmLWorld = angleFromSegmentDeg(lm.elbow_l, lm.hand_l, 90);
-  base.bones.arm_l.rz = Math.round(armLWorld - spineAngle);
-  base.bones.forearm_l.rz = Math.round(forearmLWorld - armLWorld);
-
-  const armRWorld = angleFromSegmentDeg(lm.shoulder_r, lm.elbow_r, 90);
-  const forearmRWorld = angleFromSegmentDeg(lm.elbow_r, lm.hand_r, 90);
-  base.bones.arm_r.rz = Math.round(armRWorld - spineAngle);
-  base.bones.forearm_r.rz = Math.round(forearmRWorld - armRWorld);
-
-  const thighLWorld = angleFromSegmentDeg(lm.hip_l, lm.knee_l, 90);
-  const calfLWorld = angleFromSegmentDeg(lm.knee_l, lm.foot_l, 90);
-  base.bones.thigh_l.rz = Math.round(thighLWorld);
-  base.bones.calf_l.rz = Math.round(calfLWorld - thighLWorld);
-
-  const thighRWorld = angleFromSegmentDeg(lm.hip_r, lm.knee_r, 90);
-  const calfRWorld = angleFromSegmentDeg(lm.knee_r, lm.foot_r, 90);
-  base.bones.thigh_r.rz = Math.round(thighRWorld);
-  base.bones.calf_r.rz = Math.round(calfRWorld - thighRWorld);
-
-  // Root translation normalized relative to reference center
-  if (lm.pelvis) {
-    base.rootOffsetX = Math.max(-0.35, Math.min(0.35, Number(((lm.pelvis.x - 0.5) * 0.9).toFixed(3))));
-    base.rootOffsetY = Math.max(-0.35, Math.min(0.35, Number(((lm.pelvis.y - 0.52) * 0.85).toFixed(3))));
-  }
-
-  // Foreshortening estimation when forearm/calf looks compressed relative to torso height
-  const torsoSpan = Math.max(
-    0.08,
-    Math.hypot((lm.chest?.x ?? 0.5) - (lm.pelvis?.x ?? 0.5), (lm.chest?.y ?? 0.35) - (lm.pelvis?.y ?? 0.52))
-  );
-  const armSpanR = Math.hypot((lm.hand_r?.x ?? 0.65) - (lm.shoulder_r?.x ?? 0.58), (lm.hand_r?.y ?? 0.5) - (lm.shoulder_r?.y ?? 0.3));
-  const armSpanL = Math.hypot((lm.hand_l?.x ?? 0.35) - (lm.shoulder_l?.x ?? 0.42), (lm.hand_l?.y ?? 0.5) - (lm.shoulder_l?.y ?? 0.3));
-  if (armSpanR < torsoSpan * 0.95) {
-    base.bones.arm_r.rx = -48;
-    base.bones.arm_r.depthOffset = 0.25;
-    base.bones.forearm_r.depthOffset = 0.45;
-  }
-  if (armSpanL < torsoSpan * 0.95) {
-    base.bones.arm_l.rx = -42;
-    base.bones.arm_l.depthOffset = 0.2;
-  }
-
-  // Apply estimated 2.5D perspective angle if perspective cue exists (clamped safely to 2.5D limits)
-  if (frame.analysis?.perspectiveCue) {
-    const yawCandidate = frame.analysis.perspectiveCue.estimatedYawDeg;
-    const pitchCandidate = frame.analysis.perspectiveCue.estimatedPitchDeg;
-    if (Math.abs(yawCandidate) > 8) {
-      const clamped = clamp25DCameraAngles(
-        yawCandidate,
-        pitchCandidate,
-        base.display.cameraRollDeg ?? 0
-      );
-      base.display.cameraYawDeg = clamped.yaw;
-      base.display.cameraPitchDeg = clamped.pitch;
-      base.display.viewPreset = 'custom';
-    }
-  }
-
-  base.id = `dummie-ref-${frame.index + 1}-${Date.now()}`;
-  base.name = `Ref #${frame.index + 1}`;
-  base.presetId = 'custom';
-  base.updatedAt = Date.now();
-  return base;
-}
-
-// =========================================================
-// MOTION SEQUENCE ANALYSIS & DUMMIE ADAPTATION (MOTION TRANSFER)
-// =========================================================
-export function analyzeMotionSequence(frames: MotionReferenceFrame[]): MotionFrameAnalysis[] {
-  if (frames.length === 0) return [];
-
-  // Determine global floor Y across sequence for ground contact detection
-  let maxFootY = 0;
-  for (const fr of frames) {
-    const flY = fr.landmarks.foot_l?.y ?? 0;
-    const frY = fr.landmarks.foot_r?.y ?? 0;
-    const bboxMaxY = fr.analysis?.silhouetteBBox.maxY ?? 0;
-    maxFootY = Math.max(maxFootY, flY, frY, bboxMaxY);
-  }
-  if (maxFootY <= 0.1) maxFootY = 0.9;
-
-  const basePelvis = frames[0].landmarks.pelvis || { x: 0.5, y: 0.52 };
-  let accumTimeMs = 0;
-
-  const rawMetrics = frames.map((fr, idx) => {
-    const delayMs = Math.max(30, fr.delayMs || 100);
-    const timeMs = accumTimeMs;
-    accumTimeMs += delayMs;
-
-    const pelvis = fr.landmarks.pelvis || basePelvis;
-    const dx = pelvis.x - basePelvis.x;
-    const dy = pelvis.y - basePelvis.y;
-    const cogX = fr.analysis?.centerOfGravity.x ?? pelvis.x;
-    const cogY = fr.analysis?.centerOfGravity.y ?? pelvis.y;
-
-    const fl = fr.landmarks.foot_l;
-    const fRight = fr.landmarks.foot_r;
-    const prev = idx > 0 ? frames[idx - 1] : null;
-
-    const flSpeed =
-      fl && prev?.landmarks.foot_l
-        ? Math.hypot(fl.x - prev.landmarks.foot_l.x, fl.y - prev.landmarks.foot_l.y)
-        : 0;
-    const frSpeed =
-      fRight && prev?.landmarks.foot_r
-        ? Math.hypot(fRight.x - prev.landmarks.foot_r.x, fRight.y - prev.landmarks.foot_r.y)
-        : 0;
-
-    const groundContactLeft = Boolean(fl && maxFootY - fl.y < 0.065 && flSpeed < 0.07);
-    const groundContactRight = Boolean(fRight && maxFootY - fRight.y < 0.065 && frSpeed < 0.07);
-
-    let jointDelta = 0;
-    if (prev) {
-      const keys: ReferenceLandmarkId[] = [
-        'head',
-        'chest',
-        'pelvis',
-        'hand_l',
-        'hand_r',
-        'foot_l',
-        'foot_r',
-      ];
-      for (const k of keys) {
-        const a = prev.landmarks[k];
-        const b = fr.landmarks[k];
-        if (a && b) {
-          jointDelta += Math.hypot(b.x - a.x, b.y - a.y);
-        }
-      }
-    }
-    const velocity = Number(((jointDelta / Math.max(0.03, delayMs / 1000)) * 0.4).toFixed(2));
-
-    return {
-      frameIndex: idx,
-      timeMs,
-      delayMs,
-      displacementDx: Number(dx.toFixed(3)),
-      displacementDy: Number(dy.toFixed(3)),
-      cogX: Number(cogX.toFixed(3)),
-      cogY: Number(cogY.toFixed(3)),
-      groundContactLeft,
-      groundContactRight,
-      velocity,
-    };
-  });
-
-  // Detect Key Poses: first, last, local velocity minima (holds/anticipation) or velocity/height peaks
-  return rawMetrics.map((m, idx) => {
-    let isKeyPose = idx === 0 || idx === rawMetrics.length - 1;
-    let keyPoseReason: string | undefined =
-      idx === 0
-        ? 'Inicio'
-        : idx === rawMetrics.length - 1
-        ? 'Cierre'
-        : undefined;
-
-    if (!isKeyPose && idx > 0 && idx < rawMetrics.length - 1) {
-      const prevV = rawMetrics[idx - 1].velocity;
-      const nextV = rawMetrics[idx + 1].velocity;
-      const prevDy = rawMetrics[idx - 1].displacementDy;
-      const nextDy = rawMetrics[idx + 1].displacementDy;
-
-      if (m.velocity >= prevV && m.velocity > nextV && m.velocity > 0.25) {
-        isKeyPose = true;
-        keyPoseReason = 'Pico de Velocidad';
-      } else if (m.velocity < prevV && m.velocity <= nextV) {
-        isKeyPose = true;
-        keyPoseReason = 'Cambio / Pose Clave';
-      } else if (m.displacementDy < prevDy && m.displacementDy < nextDy) {
-        isKeyPose = true;
-        keyPoseReason = 'Ápice Vertical';
-      } else if (
-        (m.groundContactLeft && !rawMetrics[idx - 1].groundContactLeft) ||
-        (m.groundContactRight && !rawMetrics[idx - 1].groundContactRight)
-      ) {
-        isKeyPose = true;
-        keyPoseReason = 'Contacto Suelo';
-      }
-    }
-
-    return {
-      ...m,
-      isKeyPose,
-      keyPoseReason,
-    };
-  });
-}
-
-function lerpShortestAngle(a: number, b: number, t: number): number {
-  let diff = b - a;
-  while (diff > 180) diff -= 360;
-  while (diff < -180) diff += 360;
-  return Math.round(a + diff * t);
-}
-
-export function adaptMotionSequenceToDummie(
-  frames: MotionReferenceFrame[],
-  motionAnalysis: MotionFrameAnalysis[],
-  mode: MotionTransferAdaptationMode,
-  baseCharacterPose: DummiePose,
-  options?: Partial<MotionTransferOptions>
-): DummiePose[] {
-  if (frames.length === 0) return [];
-  const rawPoses = frames.map((fr) =>
-    fr.pose ? cloneDummiePose(fr.pose) : buildDummiePoseFromReference(fr, baseCharacterPose)
-  );
-
-  return rawPoses.map((rawPose, idx) => {
-    const out = cloneDummiePose(baseCharacterPose);
-    const meta = motionAnalysis[idx];
-    const prevRaw = idx > 0 ? rawPoses[idx - 1] : rawPose;
-    const nextRaw = idx < rawPoses.length - 1 ? rawPoses[idx + 1] : rawPose;
-
-    const blendStrength = mode === 'free' ? 0.72 : mode === 'adapted' ? 0.94 : 1.0;
-
-    for (const boneId of Object.keys(out.bones)) {
-      const targetB = rawPose.bones[boneId];
-      const baseB = out.bones[boneId];
-      if (!targetB || !baseB) continue;
-
-      let targetRx = targetB.rx;
-      let targetRy = targetB.ry;
-      let targetRz = targetB.rz;
-
-      // In 'adapted' mode, smooth micro-jitter across neighbor frames while keeping key poses crisp
-      if (mode === 'adapted' && !meta?.isKeyPose && prevRaw.bones[boneId] && nextRaw.bones[boneId]) {
-        targetRz = Math.round(
-          prevRaw.bones[boneId].rz * 0.2 + targetB.rz * 0.6 + nextRaw.bones[boneId].rz * 0.2
-        );
-        targetRx = Math.round(
-          prevRaw.bones[boneId].rx * 0.2 + targetB.rx * 0.6 + nextRaw.bones[boneId].rx * 0.2
-        );
-      }
-
-      baseB.rx = lerpShortestAngle(baseB.rx, targetRx, blendStrength);
-      baseB.ry = lerpShortestAngle(baseB.ry, targetRy, blendStrength);
-      baseB.rz = lerpShortestAngle(baseB.rz, targetRz, blendStrength);
-      baseB.depthOffset =
-        baseB.depthOffset + (targetB.depthOffset - baseB.depthOffset) * blendStrength;
-      baseB.foreshorten =
-        baseB.foreshorten + (targetB.foreshorten - baseB.foreshorten) * blendStrength;
-    }
-
-    // Root displacement & ground contact stabilization
-    const preserveDisp = options?.preserveRootDisplacement !== false;
-    if (preserveDisp && meta) {
-      const dispScale = mode === 'free' ? 0.5 : mode === 'adapted' ? 0.85 : 1.0;
-      out.rootOffsetX = Number(
-        Math.max(-0.4, Math.min(0.4, baseCharacterPose.rootOffsetX + meta.displacementDx * dispScale)).toFixed(3)
-      );
-      out.rootOffsetY = Number(
-        Math.max(-0.4, Math.min(0.4, baseCharacterPose.rootOffsetY + meta.displacementDy * dispScale)).toFixed(3)
-      );
-    }
-
-    if (options?.preserveContacts !== false && meta && (meta.groundContactLeft || meta.groundContactRight) && mode !== 'exact') {
-      // Gently anchor vertical jitter when a foot is planted on the floor
-      out.rootOffsetY = Number((out.rootOffsetY * 0.7 + baseCharacterPose.rootOffsetY * 0.3).toFixed(3));
-    }
-
-    out.id = `motion-xfer-${idx + 1}-${Date.now()}`;
-    out.name = `${options?.layerNamePrefix || 'Mov'} #${idx + 1}`;
-    out.presetId = 'custom';
-    out.updatedAt = Date.now();
-    return out;
-  });
-}
-
-// =========================================================
-// FILE IMPORTERS FOR MOTION REFERENCES (PNG, WEBP, GIF, JPG, SPRITESHEET, SEQUENCE)
+// FILE IMPORTERS FOR REFERENCES (PNG, WEBP, GIF, JPG, SPRITESHEET, SEQUENCE)
 // =========================================================
 export async function importMotionReferenceFiles(
   files: File[],
@@ -1308,6 +954,7 @@ export async function importMotionReferenceFiles(
       const analysisLandmarks = analyzeReferenceFrameLandmarks(grid);
       const refFrame: MotionReferenceFrame = {
         id: `ref-seq-${Date.now()}-${i}`,
+        name: f.name,
         index: i,
         delayMs: 100,
         width: grid[0]?.length || rgba.width,
@@ -1340,7 +987,7 @@ export async function importMotionReferenceFiles(
   const file = files[0];
   const lower = file.name.toLowerCase();
 
-  // Animated GIF
+  // Animated GIF / WebP
   if (lower.endsWith('.gif') || preferredMode === 'gif') {
     if (lower.endsWith('.webp')) {
       const animWebp = await tryDecodeAnimatedWebp(file);
@@ -1351,6 +998,7 @@ export async function importMotionReferenceFiles(
           const lmRes = analyzeReferenceFrameLandmarks(grid);
           return {
             id: `ref-webp-${Date.now()}-${i}`,
+            name: `${file.name} #${i + 1}`,
             index: i,
             delayMs: wf.delayMs,
             width: grid[0]?.length || animWebp.width,
@@ -1388,6 +1036,7 @@ export async function importMotionReferenceFiles(
         const lmRes = analyzeReferenceFrameLandmarks(grid);
         return {
           id: `ref-gif-${Date.now()}-${i}`,
+          name: `${file.name} #${i + 1}`,
           index: i,
           delayMs: gf.delayMs || 100,
           width: grid[0]?.length || gif.width,
@@ -1426,6 +1075,7 @@ export async function importMotionReferenceFiles(
         const lmRes = analyzeReferenceFrameLandmarks(grid);
         return {
           id: `ref-webp-${Date.now()}-${i}`,
+          name: `${file.name} #${i + 1}`,
           index: i,
           delayMs: wf.delayMs,
           width: grid[0]?.length || animWebp.width,
@@ -1884,7 +1534,6 @@ export function buildSpritesheetForegroundMask(rawImage: DecodedRgbaImage): Uint
     if (data[i * 4 + 3] < 24) transparentCount++;
   }
 
-  // Standard transparent PNG / GIF / WEBP spritesheet
   if (rawImage.hasTransparency || transparentCount > sampled * 0.015) {
     for (let i = 0; i < total; i++) {
       if (data[i * 4 + 3] >= 24) mask[i] = 1;
@@ -1892,7 +1541,6 @@ export function buildSpritesheetForegroundMask(rawImage: DecodedRgbaImage): Uint
     return mask;
   }
 
-  // Opaque spritesheet (e.g. solid magenta/green/black/white backdrop): sample border color
   const bins = new Map<string, { count: number; r: number; g: number; b: number }>();
   const recordSample = (x: number, y: number) => {
     const off = (y * w + x) * 4;
@@ -1975,7 +1623,6 @@ export function detectSilhouetteRegions(
   if (fullW < 2 || fullH < 2) return [];
 
   const fullMask = buildSpritesheetForegroundMask(rawImage);
-  // Downsample ultra-huge spritesheets (> 3.5M px) by 2x for fast island BFS, then snap tight 1:1
   const scale = fullW * fullH > 3_500_000 ? 2 : 1;
   const w = Math.max(1, Math.ceil(fullW / scale));
   const h = Math.max(1, Math.ceil(fullH / scale));
@@ -1994,7 +1641,6 @@ export function detectSilhouetteRegions(
     }
   }
 
-  // Optional tiny dilation so 1px anti-aliased limb breaks stay connected inside a sprite
   const dilateR = mode === 'silhouette' ? 1 : Math.max(1, Math.min(3, Math.round(clusterGapPx / 4)));
   const workMask = new Uint8Array(w * h);
   if (dilateR <= 0) {
@@ -2070,7 +1716,6 @@ export function detectSilhouetteRegions(
     }
 
     if (origPixels >= 4 && maxX >= minX && maxY >= minY) {
-      // Refine tight bounds in full resolution
       const sx0 = Math.max(0, minX * scale);
       const sy0 = Math.max(0, minY * scale);
       const sx1 = Math.min(fullW - 1, (maxX + 1) * scale - 1);
@@ -2108,8 +1753,6 @@ export function detectSilhouetteRegions(
 
   let merged = rawIslands;
   if (mode === 'auto') {
-    // Cluster nearby fragments (e.g. detached floating head/sword tip/FX spark near main body)
-    // while keeping distinct frames separated by empty-space gaps apart!
     const gap = Math.max(1, Math.min(24, Math.round(clusterGapPx)));
     let changed = true;
     while (changed) {
@@ -2121,14 +1764,11 @@ export function detectSilhouetteRegions(
           const b = merged[j];
           if (!b || b.pixelCount <= 0) continue;
           const aW = a.maxX - a.minX + 1;
-          const aH = a.maxY - a.minY + 1;
           const bW = b.maxX - b.minX + 1;
-          const bH = b.maxY - b.minY + 1;
 
           const xGap = Math.max(0, Math.max(b.minX - a.maxX, a.minX - b.maxX) - 1);
           const yGap = Math.max(0, Math.max(b.minY - a.maxY, a.minY - b.maxY) - 1);
 
-          // Only cluster if genuinely close in BOTH axes, OR small satellite fragment overlapping X corridor vertically
           const bothMajor = a.pixelCount > 60 && b.pixelCount > 60;
           const xOverlap = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
           const sameColumnFragment = !bothMajor && xOverlap > Math.min(aW, bW) * 0.2 && yGap <= gap * 2;
@@ -2556,17 +2196,15 @@ export function resliceSpritesheetSession(
 }
 
 // =========================================================
-// MANUAL TAGGING & STRUCTURAL RECONSTRUCTION ("ENTRENAMIENTO DE REFERENCIA")
+// MANUAL TAGGING & STRUCTURAL RECONSTRUCTION
 // =========================================================
 export function trainStructureFromManualTags(
   frame: MotionReferenceFrame,
-  basePose: DummiePose,
   prevFrame?: MotionReferenceFrame | null,
   nextFrame?: MotionReferenceFrame | null,
   allFrames?: MotionReferenceFrame[]
 ): {
   updatedFrame: MotionReferenceFrame;
-  pose: DummiePose;
   hierarchy: ReferenceReconstructedNode[];
 } {
   const tags = frame.manualTags || [];
@@ -2667,67 +2305,11 @@ export function trainStructureFromManualTags(
     nextFrame,
     allFrames
   );
-  const trainedPose = buildDummiePoseFromReference({ ...preFrame, analysis }, basePose);
 
-  // Attach tagged accessories / props ("Arma", "Cola", "Capa", "Objeto") as real limbs on Dummie
   const accessoryTags = tags.filter((t) =>
     ['weapon', 'tail', 'cape', 'object', 'custom'].includes(t.category)
   );
-  if (accessoryTags.length > 0) {
-    const existingIds = new Set(trainedPose.customLimbs.map((c) => c.id));
-    for (const acc of accessoryTags) {
-      const parentBone =
-        acc.attachedBoneId ||
-        (acc.category === 'weapon'
-          ? acc.x <= pelvisX
-            ? 'hand_l'
-            : 'hand_r'
-          : acc.category === 'tail'
-          ? 'pelvis'
-          : acc.category === 'cape'
-          ? 'chest'
-          : 'hand_r');
-      const anchorLandmark =
-        parentBone === 'hand_l'
-          ? nextLandmarks.hand_l
-          : parentBone === 'hand_r'
-          ? nextLandmarks.hand_r
-          : parentBone === 'pelvis'
-          ? nextLandmarks.pelvis
-          : nextLandmarks.chest;
-      const angleDeg = anchorLandmark
-        ? angleFromSegmentDeg(anchorLandmark, { x: acc.x, y: acc.y }, 90)
-        : 20;
-      const limbId = `tag_limb_${acc.id}`;
-      const limb: DummieBoneState = {
-        id: limbId,
-        label: acc.label,
-        parentId: parentBone,
-        group: 'extra',
-        shape: acc.category === 'cape' ? 'box' : 'cylinder',
-        rx: 0,
-        ry: 0,
-        rz: angleDeg,
-        length: acc.category === 'weapon' || acc.category === 'cape' ? 0.2 : 0.14,
-        radius: acc.category === 'cape' ? 0.045 : 0.022,
-        widthRatio: acc.category === 'cape' ? 1.8 : 1,
-        depthOffset: 0.06,
-        foreshorten: 1,
-        anchorMode: 'total',
-        optionalKind: acc.category === 'tail' ? 'tail' : 'custom',
-      };
-      if (existingIds.has(limbId)) {
-        trainedPose.customLimbs = trainedPose.customLimbs.map((c) => (c.id === limbId ? limb : c));
-      } else {
-        trainedPose.customLimbs.push(limb);
-      }
-      if (acc.category === 'tail') {
-        trainedPose.optionalFeatures.tail = true;
-      }
-    }
-  }
 
-  // Reconstructed Body Hierarchy Tree
   const hierarchy: ReferenceReconstructedNode[] = [
     {
       id: 'node-pelvis',
@@ -2825,12 +2407,11 @@ export function trainStructureFromManualTags(
   const updatedFrame: MotionReferenceFrame = {
     ...preFrame,
     analysis,
-    pose: trainedPose,
     reconstructedHierarchy: hierarchy,
     confidence: Math.min(0.99, Math.max(frame.confidence, 0.72 + tags.length * 0.04)),
   };
 
-  return { updatedFrame, pose: trainedPose, hierarchy };
+  return { updatedFrame, hierarchy };
 }
 
 // =========================================================
@@ -3089,10 +2670,8 @@ export function buildReferenceAnalysisLayerCommitPayload(
   if (selectedKinds.includes('notes')) {
     const grid = createBlankRaster(w, h);
     const vecs: VectorPath[] = [];
-    // Perspective horizon + shoulder/hip tilt
     const hy = analysis.perspectiveCue.horizonY * (h - 1);
     drawGridLine(grid, 0, hy, w - 1, hy, '#38bdf8', true);
-    // Motion direction vector
     const md = analysis.motionDirection;
     const ox = md.originX * (w - 1);
     const oy = md.originY * (h - 1);
@@ -3103,7 +2682,6 @@ export function buildReferenceAnalysisLayerCommitPayload(
     if (includeVectors) {
       vecs.push(makeVec('Dirección Movimiento', [{ x: md.originX, y: md.originY }, { x: tx / (w - 1), y: ty / (h - 1) }], '#e879f9'));
     }
-    // Sketch shapes & Manual Tags
     for (const sk of frame.sketchShapes) {
       const col = sk.color || '#f97316';
       if (sk.points && sk.points.length > 1) {
@@ -3140,4 +2718,3 @@ export function buildReferenceAnalysisLayerCommitPayload(
     combineAsVector: includeVectors,
   };
 }
-

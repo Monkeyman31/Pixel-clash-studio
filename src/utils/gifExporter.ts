@@ -10,6 +10,7 @@ export interface GifExportOptions {
   transparent: boolean;
   loop: number; // 0 for infinite
   layerGroups?: LayerGroup[];
+  excludeReferences?: boolean;
 }
 
 export function generateAnimatedGif(
@@ -19,8 +20,15 @@ export function generateAnimatedGif(
   options: GifExportOptions
 ): Uint8Array {
   const { scale = 2, fps = 12, pingpong = false, transparent = true, loop = 0 } = options;
-  const targetW = width * scale;
-  const targetH = height * scale;
+  if (!frames || frames.length === 0) {
+    throw new Error('No hay fotogramas para exportar en el GIF.');
+  }
+  const safeScale = Math.max(1, Math.round(Number.isFinite(scale) ? scale : 2));
+  const safeFps = Math.max(1, Number.isFinite(fps) ? fps : 12);
+  const safeWidth = Math.max(1, Math.round(Number.isFinite(width) ? width : 1));
+  const safeHeight = Math.max(1, Math.round(Number.isFinite(height) ? height : 1));
+  const targetW = safeWidth * safeScale;
+  const targetH = safeHeight * safeScale;
 
   const gif = GIFEncoder();
 
@@ -42,7 +50,7 @@ export function generateAnimatedGif(
   }
   ctx.imageSmoothingEnabled = false;
 
-  const baseDelayMs = Math.round(1000 / fps);
+  const baseDelayMs = Math.max(20, Math.round(1000 / safeFps));
 
   sequence.forEach((frame, fIdx) => {
     ctx.clearRect(0, 0, targetW, targetH);
@@ -53,21 +61,30 @@ export function generateAnimatedGif(
       ctx.fillRect(0, 0, targetW, targetH);
     }
 
-    const composited = compositeFrame(frame, width, height, fIdx, true, options.layerGroups);
-    const srcCanvas = getCachedPixelGridCanvas(composited, width, height);
+    const composited = compositeFrame(
+      frame,
+      safeWidth,
+      safeHeight,
+      fIdx,
+      true,
+      options.layerGroups,
+      options.excludeReferences ?? true
+    );
+    const srcCanvas = getCachedPixelGridCanvas(composited, safeWidth, safeHeight);
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(srcCanvas, 0, 0, width, height, 0, 0, targetW, targetH);
+    ctx.drawImage(srcCanvas, 0, 0, safeWidth, safeHeight, 0, 0, targetW, targetH);
 
     const { data } = ctx.getImageData(0, 0, targetW, targetH);
-    
+
     // Convert RGBA to indexed palette using gifenc
-    // format 'rgba4444' or quantize max 256 colors
-    const palette = quantize(data, 256, {
+    const rawPalette = quantize(data, 256, {
       format: 'rgba4444',
       oneBitAlpha: transparent
     });
+    const palette = rawPalette && rawPalette.length > 0 ? rawPalette : [[0, 0, 0, transparent ? 0 : 255]];
 
     const index = applyPalette(data, palette, 'rgba4444');
+    const transparentIndex = transparent ? palette.findIndex((p: number[]) => p[3] === 0) : -1;
 
     // Calculate delay based on frame duration ticks (e.g. 4 ticks = (4/60)*1000 ms)
     const frameDelayMs = frame.durationTicks
@@ -78,8 +95,8 @@ export function generateAnimatedGif(
       palette,
       delay: frameDelayMs,
       repeat: loop,
-      transparent: transparent,
-      transparentIndex: transparent ? palette.findIndex((p: number[]) => p[3] === 0) : -1
+      transparent: transparent && transparentIndex !== -1,
+      transparentIndex
     });
   });
 
@@ -94,5 +111,5 @@ export function downloadGif(bytes: Uint8Array, filename: string) {
   a.href = url;
   a.download = filename.endsWith('.gif') ? filename : `${filename}.gif`;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

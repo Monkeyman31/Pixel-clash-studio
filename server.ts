@@ -32,6 +32,25 @@ app.use(express.json({ limit: '10mb' }));
 app.get('/health', (_req, res) => res.status(200).send('OK'));
 app.get('/api/health', (_req, res) => res.status(200).json({ status: 'ok', port }));
 
+function safeParseAiJson(raw: string | undefined): any {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return {};
+  const unwrapped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    return JSON.parse(unwrapped);
+  } catch {
+    const objStart = unwrapped.indexOf('{');
+    const objEnd = unwrapped.lastIndexOf('}');
+    if (objStart !== -1 && objEnd > objStart) {
+      return JSON.parse(unwrapped.slice(objStart, objEnd + 1));
+    }
+    throw new Error('La respuesta de la IA no tiene formato JSON válido.');
+  }
+}
+
 // Initialize Google GenAI if key is present
 const apiKey = process.env.GEMINI_API_KEY;
 const ai = apiKey
@@ -226,7 +245,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in Phase 1 analyze-context:', error);
@@ -377,7 +396,7 @@ Rules:
       throw new Error('Empty response from AI model');
     }
 
-    const parsed = JSON.parse(text);
+    const parsed = safeParseAiJson(text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating VFX:', error);
@@ -480,7 +499,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating modular FX recipe:', error);
@@ -533,7 +552,7 @@ Output ONLY valid JSON with this schema:
       }
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error with tween assistant:', error);
@@ -625,7 +644,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating in-between frame:', error);
@@ -724,7 +743,7 @@ Rules: Grid ${width}x${height} (0..${width - 1}, 0..${height - 1}), crisp solid 
       contents: parts,
       config: { systemInstruction, responseMimeType: 'application/json' },
     });
-    return res.json(JSON.parse(response.text || '{}'));
+    return res.json(safeParseAiJson(response.text));
   } catch (error: any) {
     console.error('Error in character-generate:', error);
     return res.status(500).json({ error: error.message || 'Failed to adapt character with AI' });
@@ -784,7 +803,7 @@ Return ONLY valid JSON matching:
       config: { systemInstruction, responseMimeType: 'application/json' },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in /api/ai/analyze-reference:', error);
@@ -873,7 +892,7 @@ Rules: Return exactly ${safeCount} frames in "frames", each ${width}x${height} (
       contents: parts,
       config: { systemInstruction, responseMimeType: 'application/json' },
     });
-    return res.json(JSON.parse(response.text || '{}'));
+    return res.json(safeParseAiJson(response.text));
   } catch (error: any) {
     console.error('Error in animation-generate:', error);
     return res.status(500).json({ error: error.message || 'Failed to generate animation with AI' });
@@ -964,7 +983,7 @@ Rules: Return ${safeCount} frames of ${width}x${height} crisp #rrggbb pixels mat
       contents: parts,
       config: { systemInstruction, responseMimeType: 'application/json' },
     });
-    return res.json(JSON.parse(response.text || '{}'));
+    return res.json(safeParseAiJson(response.text));
   } catch (error: any) {
     console.error('Error in motion-transfer:', error);
     return res.status(500).json({ error: error.message || 'Failed to transfer motion with AI' });
@@ -1071,7 +1090,7 @@ Rules:
       throw new Error('Respuesta vacía del modelo de IA');
     }
 
-    const parsed = JSON.parse(text);
+    const parsed = safeParseAiJson(text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error en frame-remix:', error);
@@ -1112,7 +1131,7 @@ Output ONLY valid JSON:
       }
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating palette swap:', error);
@@ -1199,7 +1218,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating AI stage:', error);
@@ -1287,7 +1306,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating AI HUD:', error);
@@ -1336,7 +1355,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error generating AI library element:', error);
@@ -1437,7 +1456,7 @@ CRITICAL ANTI-FRAGMENTATION & PIXEL INTEGRITY RULES:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in AI pose retarget:', error);
@@ -1510,7 +1529,7 @@ Rules:
       },
     });
 
-    const parsed = JSON.parse(response.text || '{}');
+    const parsed = safeParseAiJson(response.text);
     return res.json(parsed);
   } catch (error: any) {
     console.error('Error in AI self-evaluation:', error);

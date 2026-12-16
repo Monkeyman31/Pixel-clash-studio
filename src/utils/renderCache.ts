@@ -315,7 +315,11 @@ function buildLayersShallowSignature(layers: Layer[]): string {
   let sig = `${layers.length}|`;
   for (let i = 0; i < layers.length; i++) {
     const l = layers[i];
-    sig += `${l.id}:${l.visible ? 1 : 0}:${l.opacity ?? 1}:${l.fillOpacity ?? 1}:${l.blendMode || 'n'}:${l.clippingMask ? 1 : 0}:${l.groupId || ''}:${l.layerType || 'p'}:${l.mask && !l.mask.disabled ? (l.mask.inverted ? 'mi' : 'm') : '0'};`;
+    const rc = l.referenceConfig;
+    const rcSig = rc
+      ? `r:${rc.ghostMode ? 1 : 0}:${rc.ghostOpacity}:${rc.colorizePreset}:${rc.colorizeHex}:${rc.colorizeStrength}:${rc.invertColors ? 1 : 0}:${rc.scale}:${rc.rotation}:${rc.offsetX}:${rc.offsetY}`
+      : '';
+    sig += `${l.id}:${l.visible ? 1 : 0}:${l.opacity ?? 1}:${l.fillOpacity ?? 1}:${l.blendMode || 'n'}:${l.clippingMask ? 1 : 0}:${l.groupId || ''}:${l.layerType || 'p'}:${l.mask && !l.mask.disabled ? (l.mask.inverted ? 'mi' : 'm') : '0'}:${rcSig};`;
   }
   return sig;
 }
@@ -327,7 +331,8 @@ export function getOrComputeCompositeFrame(
   frameIndex: number,
   excludeTempLayers: boolean,
   layerGroups: LayerGroup[],
-  computeFn: () => (string | null)[][]
+  computeFn: () => (string | null)[][],
+  excludeReferenceLayers: boolean = false
 ): (string | null)[][] {
   let byKey = compositeFrameCache.get(frame.layers);
   if (!byKey) {
@@ -345,7 +350,7 @@ export function getOrComputeCompositeFrame(
   }
 
   const effectiveIdx = hasKeyframes ? frameIndex : -1;
-  const cacheKey = `${width}x${height}|${effectiveIdx}|${excludeTempLayers ? 1 : 0}|${buildLayersShallowSignature(frame.layers)}|${buildGroupSignature(layerGroups)}`;
+  const cacheKey = `${width}x${height}|${effectiveIdx}|${excludeTempLayers ? 1 : 0}|${excludeReferenceLayers ? 1 : 0}|${buildLayersShallowSignature(frame.layers)}|${buildGroupSignature(layerGroups)}`;
 
   const hit = byKey.get(cacheKey);
   if (hit) {

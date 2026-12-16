@@ -15,7 +15,6 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBinding[] = [
   { id: 'cmd.export_modal', label: 'Exportación Avanzada / Sprite Sheet', category: 'General', location: 'Archivo > Exportar', primary: 'Ctrl+Shift+E' },
   { id: 'cmd.pure_ref_toggle', label: 'Activar / Desactivar Modo PureRef (Referencias en Cámara)', category: 'General', location: 'Referencias > Modo PureRef', primary: 'Ctrl+Alt+R' },
   { id: 'cmd.center_references', label: 'Centrar Todas las Referencias en Pantalla', category: 'General', location: 'Referencias > Centrar Todas', primary: 'Ctrl+Alt+0' },
-  { id: 'cmd.open_dummie_panel', label: 'Abrir Panel Dummie 2.5D & Poses', category: 'General', location: 'Referencias / Ventana > Dummie 2.5D', primary: 'Ctrl+Alt+D' },
 
   // Edición
   { id: 'edit.undo', label: 'Deshacer', category: 'Edición', location: 'Edición > Deshacer', primary: 'Ctrl+Z' },

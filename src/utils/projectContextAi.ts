@@ -1826,8 +1826,6 @@ export function createDefaultAiGenerationStats(): AiGenerationStatsSnapshot {
       personajes: 0,
       poses: 0,
       animaciones: 0,
-      inbetweens: 0,
-      transferencia: 0,
       fx: 0,
       escenarios: 0,
       hud: 0,
@@ -1941,8 +1939,8 @@ export function generateAiDiagnosticsAndRecommendations(params: {
         stats.poseLowFidelityCount > 0
           ? `Se registraron ${stats.poseLowFidelityCount} generaciones de pose con baja fidelidad o modo libre respecto a la silueta guía.`
           : 'Tienes referencias guía activas, pero la fidelidad actual está en modo relajado (Baja / Libre).',
-      actionLabel: 'Ajustar a Referencia Estricta',
-      actionSection: 'poses_dummie',
+      actionLabel: 'Revisar Referencia y Personaje',
+      actionSection: 'personajes',
     });
   }
 
@@ -1980,7 +1978,7 @@ export function generateAiDiagnosticsAndRecommendations(params: {
       id: 'diag-anim-short',
       severity: 'info',
       area: 'animaciones',
-      title: 'Secuencia corta para interpolación e Inbetweens',
+      title: 'Secuencia corta para arcos de movimiento',
       detail: `El proyecto actual tiene ${framesCount} fotograma(s); con 4 o más frames la IA extrae mejores arcos de movimiento.`,
       actionLabel: 'Generar Animación',
       actionSection: 'animaciones',
@@ -2027,7 +2025,7 @@ export function generateAiDiagnosticsAndRecommendations(params: {
     'Pasada automática de Rim-Light direccional para separar el luchador del fondo del escenario.',
     'Exportación en lote de variantes 2P/EX remapeadas con paleta cuantizada por rol.',
   ];
-  if (stats.bySection.inbetweens > 0 || framesCount >= 8) {
+  if (framesCount >= 8) {
     futureFeatures.unshift('Suavizado inteligente de curvas de arco entre keyframes en ciclos Walk/Run/Attack.');
   }
 
@@ -2083,7 +2081,7 @@ export function runLocalAiSelfEvaluation(params: {
   );
   const animScore = Math.max(
     55,
-    Math.min(96, 60 + Math.min(24, frames.length * 2) + (stats.bySection.animaciones + stats.bySection.inbetweens > 0 ? 10 : 0))
+    Math.min(96, 60 + Math.min(24, frames.length * 2) + (stats.bySection.animaciones > 0 ? 10 : 0))
   );
   const coherenceScore = Math.max(
     55,
@@ -2140,7 +2138,7 @@ export function runLocalAiSelfEvaluation(params: {
       status: statusFor(animScore),
       observation:
         frames.length >= 8
-          ? `Línea de tiempo rica (${frames.length} fotogramas). Los arcos de anticipación e impacto pueden pulirse con Inbetweens x2.`
+          ? `Línea de tiempo rica (${frames.length} fotogramas) lista para pulir arcos de anticipación e impacto.`
           : `Solo ${frames.length} fotogramas activos; añadir fases de startup y recovery elevará la fluidez de combate.`,
     },
     {

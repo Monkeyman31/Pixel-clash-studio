@@ -16,10 +16,11 @@ export interface TileCategoryMeta {
 export const TILE_CATEGORIES: TileCategoryMeta[] = [
   { id: 'suelo', label: 'Suelo', accent: '#64748b', baseColors: ['#cbd5e1', '#64748b', '#475569', '#1e293b'] },
   { id: 'pared', label: 'Pared', accent: '#94a3b8', baseColors: ['#cbd5e1', '#475569', '#334155', '#0f172a'] },
+  { id: 'techo', label: 'Techo', accent: '#ef4444', baseColors: ['#fca5a5', '#b91c1c', '#7f1d1d', '#450a0a'] },
   { id: 'escalera', label: 'Escalera', accent: '#f59e0b', baseColors: ['#fde68a', '#d97706', '#92400e', '#451a03'] },
   { id: 'cesped', label: 'Césped', accent: '#22c55e', baseColors: ['#86efac', '#22c55e', '#15803d', '#14532d'] },
   { id: 'tierra', label: 'Tierra', accent: '#a16207', baseColors: ['#d97706', '#92400e', '#78350f', '#451a03'] },
-  { id: 'roca', label: 'Roca', accent: '#94a3b8', baseColors: ['#e2e8f0', '#94a3b8', '#475569', '#0f172a'] },
+  { id: 'roca', label: 'Rocas', accent: '#94a3b8', baseColors: ['#e2e8f0', '#94a3b8', '#475569', '#0f172a'] },
   { id: 'arena', label: 'Arena', accent: '#eab308', baseColors: ['#fef08a', '#facc15', '#ca8a04', '#854d0e'] },
   { id: 'agua', label: 'Agua', accent: '#0ea5e9', baseColors: ['#bae6fd', '#38bdf8', '#0284c7', '#0c4a6e'] },
   { id: 'lava', label: 'Lava', accent: '#f97316', baseColors: ['#fef08a', '#f97316', '#dc2626', '#7f1d1d'] },
@@ -30,6 +31,7 @@ export const TILE_CATEGORIES: TileCategoryMeta[] = [
   { id: 'exterior', label: 'Exterior', accent: '#14b8a6', baseColors: ['#99f6e4', '#0d9488', '#115e59', '#042f2e'] },
   { id: 'edificios', label: 'Edificios', accent: '#6366f1', baseColors: ['#a5b4fc', '#4f46e5', '#312e81', '#1e1b4b'] },
   { id: 'decoracion', label: 'Decoración', accent: '#f43f5e', baseColors: ['#fda4af', '#f43f5e', '#9f1239', '#4c0519'] },
+  { id: 'personalizado', label: 'Personalizado', accent: '#ec4899', baseColors: ['#fbcfe8', '#ec4899', '#9d174d', '#500724'] },
 ];
 
 export const DEFAULT_TILE_TOOL_CONFIG: TileToolConfig = {
@@ -140,7 +142,7 @@ export function generateCategoryTilePixels(
         continue;
       }
 
-      // Terrain, walls, interior, exterior & liquid base texture
+      // Terrain, walls, roof, interior, exterior & liquid base texture
       let color = base;
       if (category === 'suelo' || category === 'roca' || category === 'pared' || category === 'exterior') {
         const brickH = Math.max(4, Math.floor(sz / 2));
@@ -151,6 +153,14 @@ export function generateCategoryTilePixels(
         if (bx === 0 || by === 0) color = deep;
         else if (by === 1) color = hi;
         else color = h < 5 ? sh : base;
+      } else if (category === 'techo') {
+        const row = Math.floor(y / Math.max(3, Math.floor(sz / 4)));
+        const sy = y % Math.max(3, Math.floor(sz / 4));
+        const sx = (x + (row % 2) * 3) % Math.max(4, Math.floor(sz / 3));
+        color = sy === 0 ? hi : sx === 0 || sy === Math.max(3, Math.floor(sz / 4)) - 1 ? deep : h < 6 ? sh : base;
+      } else if (category === 'personalizado') {
+        const checker = ((Math.floor(x / 4) + Math.floor(y / 4)) % 2) === 0;
+        color = x === 0 || y === 0 ? hi : checker ? base : sh;
       } else if (category === 'interior') {
         const plankW = Math.max(4, Math.floor(sz / 2));
         const px = x % plankW;
@@ -202,6 +212,7 @@ export function createDefaultTilesetLibrary(tileSize: number = 16): TilesetColle
   const categoryToGroup: Record<TileCategoryId, string> = {
     suelo: 'grp-terrain',
     pared: 'grp-architecture',
+    techo: 'grp-architecture',
     escalera: 'grp-architecture',
     cesped: 'grp-terrain',
     tierra: 'grp-terrain',
@@ -216,6 +227,7 @@ export function createDefaultTilesetLibrary(tileSize: number = 16): TilesetColle
     exterior: 'grp-architecture',
     edificios: 'grp-architecture',
     decoracion: 'grp-architecture',
+    personalizado: 'grp-architecture',
   };
 
   const tiles: TileItem[] = TILE_CATEGORIES.map((cat, idx) => ({
@@ -607,3 +619,55 @@ export async function exportTilesetCollectionToPngAndJson(collection: TilesetCol
   aJson.click();
   setTimeout(() => URL.revokeObjectURL(jsonUrl), 2500);
 }
+
+export const SAVED_TILESET_LIBRARY_KEY = 'pixelclash_tileset_library_v1';
+
+export function loadSavedTilesetLibrary(): TilesetCollection[] {
+  try {
+    const raw = localStorage.getItem(SAVED_TILESET_LIBRARY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveSavedTilesetLibrary(collections: TilesetCollection[]): void {
+  try {
+    localStorage.setItem(SAVED_TILESET_LIBRARY_KEY, JSON.stringify(collections.slice(0, 24)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function encodeTilesetShareCode(collection: TilesetCollection): string {
+  try {
+    return `PXTS1:${btoa(unescape(encodeURIComponent(JSON.stringify(collection))))}`;
+  } catch {
+    return JSON.stringify(collection);
+  }
+}
+
+export function decodeTilesetShareCode(rawText: string): TilesetCollection | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  try {
+    const jsonStr = trimmed.startsWith('PXTS1:')
+      ? decodeURIComponent(escape(atob(trimmed.slice(6))))
+      : trimmed;
+    const parsed = JSON.parse(jsonStr);
+    if (parsed && Array.isArray(parsed.tiles) && parsed.tileSize) {
+      return {
+        ...parsed,
+        id: `ts-imp-${Date.now()}`,
+        createdAt: new Date().toISOString(),
+        groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+

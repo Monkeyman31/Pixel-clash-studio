@@ -276,11 +276,12 @@ export const StudioSlider: React.FC<StudioSliderProps> = ({
     const rect = track.getBoundingClientRect();
     if (rect.width <= 0) return;
 
-    const currentRatio = Math.max(0, Math.min(1, (cur.value - cur.min) / Math.max(1e-6, cur.max - cur.min)));
+    const clampedCurValue = Math.max(cur.min, Math.min(cur.max, cur.value));
+    const currentRatio = Math.max(0, Math.min(1, (clampedCurValue - cur.min) / Math.max(1e-6, cur.max - cur.min)));
     const thumbCenterX = rect.left + currentRatio * rect.width;
     const grabbedThumbDirectly = Math.abs(e.clientX - thumbCenterX) <= 10;
 
-    let initialVal = cur.value;
+    let initialVal = clampedCurValue;
     let grabOffsetX = 0;
 
     if (grabbedThumbDirectly) {

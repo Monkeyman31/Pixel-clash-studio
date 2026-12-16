@@ -32,6 +32,7 @@ import {
   ChevronUp,
   ChevronDown,
   PanelRight,
+  BookmarkPlus,
 } from 'lucide-react';
 import { 
   AssetLibraryItem,
@@ -45,10 +46,12 @@ import {
   CanvasGuide,
   CombatFxConfig,
   DitherConfig,
-  DummiePose,
   DummyOpponent,
   EraserToolOptions,
   EyedropperConfig,
+  FightingControlBindings,
+  FightingJumpDirection,
+  FightingMovementConfig,
   Frame,
   GradientConfig,
   GroundConfig,
@@ -60,6 +63,7 @@ import {
   Layer,
   LayerBlendMode,
   LayerGroup,
+  LayerReferenceConfig,
   MagicWandOptions,
   MoveSubTool,
   MoveToolOptions,
@@ -243,8 +247,20 @@ import {
   isLayerTiled,
   registerTiledStore,
 } from '../utils/tiledImageEngine';
-import { DummieSvgRenderer } from './DummieSvgRenderer';
-import { projectDummie25D } from '../utils/dummie25dEngine';
+import {
+  drawReferenceLayerOnContext,
+  findMatchingReferenceLayerInFrame,
+  getEffectiveReferenceAlpha,
+  isReferenceLocked,
+} from '../utils/referenceLayerEngine';
+import {
+  DEFAULT_FIGHTING_CONTROLS,
+  DEFAULT_FIGHTING_MOVEMENT_CONFIG,
+  computeJumpLaunchVelocity,
+  computeJumpTrajectoryArc,
+  formatKeyDisplay,
+  normalizeInputKey,
+} from '../utils/fightingStudioEngine';
 
 interface CanvasViewportProps {
   width: number;
@@ -344,7 +360,10 @@ interface CanvasViewportProps {
   onCenterAllReferences?: () => void;
   onDropLibraryAssetAt?: (item: AssetLibraryItem, x: number, y: number) => void;
   combatTestActive?: boolean;
+  fightingTestLocked?: boolean;
   onExitCombatTest?: () => void;
+  combatControls?: FightingControlBindings;
+  combatMovement?: FightingMovementConfig;
   layerGroups?: LayerGroup[];
   editingMask?: boolean;
   onUpdateLayerMaskPixels?: (maskPixels: number[][]) => void;
@@ -434,8 +453,10 @@ interface CanvasViewportProps {
   tilesets?: TilesetCollection[];
   onChangeTileToolConfig?: (next: TileToolConfig) => void;
   onCommitTileLayerEdit?: (pixels: (string | null)[][], tileMapData: Record<string, string>) => void;
-  // Dummie 2.5D Canvas Reference Overlay
-  dummiePose?: DummiePose | null;
+  onUpdateLayerReferenceConfig?: (layerId: string, patch: Partial<LayerReferenceConfig>) => void;
+  onRequestSaveSelectionAsAsset?: () => void;
+  onRequestSaveLayerAsAsset?: () => void;
+  onRequestSaveCanvasAsAsset?: () => void;
 }
 
 const HITBOX_RENDER_STYLES: Record<HitboxType, { stroke: string; fill: string; label: string }> = {
@@ -531,7 +552,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   onCenterAllReferences,
   onDropLibraryAssetAt,
   combatTestActive = false,
+  fightingTestLocked = false,
   onExitCombatTest,
+  combatControls,
+  combatMovement,
   layerGroups = [],
   editingMask = false,
   onUpdateLayerMaskPixels,
@@ -607,7 +631,10 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   tilesets = [],
   onChangeTileToolConfig,
   onCommitTileLayerEdit,
-  dummiePose = null,
+  onUpdateLayerReferenceConfig,
+  onRequestSaveSelectionAsAsset,
+  onRequestSaveLayerAsAsset,
+  onRequestSaveCanvasAsAsset,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasBoxRef = useRef<HTMLDivElement>(null);
@@ -724,10 +751,43 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   });
   const wheelDeltaAccumulator = useRef<number>(0);
 
+  const [canvasContextMenu, setCanvasContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const rightPanTrackRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!canvasContextMenu) return;
+    const close = () => setCanvasContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (combatTestActive || fightingTestLocked) return;
+      if (e.key === 'Escape') setCanvasContextMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [canvasContextMenu, combatTestActive, fightingTestLocked]);
+
   // Global window drag tracking while panning so Hand / Space / Middle-click pans seamlessly anywhere
   useEffect(() => {
     if (!isPanning) return;
     const handleWinMove = (ev: PointerEvent) => {
+      if (rightPanTrackRef.current?.active) {
+        if (
+          Math.hypot(
+            ev.clientX - rightPanTrackRef.current.startX,
+            ev.clientY - rightPanTrackRef.current.startY
+          ) >= 5
+        ) {
+          rightPanTrackRef.current.moved = true;
+        }
+      }
       setPan({
         x: ev.clientX - panStartRef.current.x,
         y: ev.clientY - panStartRef.current.y,
@@ -1060,6 +1120,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   const contentOriginalOffCanvasRef = useRef<Record<string, string> | undefined>(undefined);
   const draftOffCanvasRef = useRef<Record<string, string> | undefined>(undefined);
   const lastContentDeltaRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const refLayerDragRef = useRef<{
+    layerId: string;
+    startGrid: { x: number; y: number };
+    origOffsetX: number;
+    origOffsetY: number;
+  } | null>(null);
   const [hoveredHitboxId, setHoveredHitboxId] = useState<string | null>(null);
   const [hoveredPivot, setHoveredPivot] = useState<boolean>(false);
 
@@ -1525,10 +1591,36 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
   // Real-Time Playable Combat Test Mode State
   const combatKeysRef = useRef<Record<string, boolean>>({});
+  const combatMovementRef = useRef<FightingMovementConfig>(
+    combatMovement || DEFAULT_FIGHTING_MOVEMENT_CONFIG
+  );
+  useEffect(() => {
+    combatMovementRef.current = combatMovement || DEFAULT_FIGHTING_MOVEMENT_CONFIG;
+  }, [combatMovement]);
+
   const combatStateRef = useRef<{
     p1X: number;
     p1Y: number;
+    p1Vx: number;
     p1Vy: number;
+    p1Facing: 1 | -1;
+    p1JumpDir: FightingJumpDirection;
+    p1JumpOriginX: number;
+    p1JumpHeldMs: number;
+    p1ShortHopPending: boolean;
+    p1SuperJumpActive: boolean;
+    p1DoubleJumpUsed: boolean;
+    p1AirDashUsed: boolean;
+    p1AirDashMs: number;
+    p1DashMs: number;
+    p1BackDashMs: number;
+    p1DashDir: 1 | -1;
+    p1FastFalling: boolean;
+    p1LastCrouchAtMs: number;
+    p1LastTapLeftAtMs: number;
+    p1LastTapRightAtMs: number;
+    elapsedMs: number;
+    p1TrailPoints: Array<{ x: number; y: number }>;
     p1Hp: number;
     p2Hp: number;
     combo: number;
@@ -1540,7 +1632,26 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   }>({
     p1X: 0,
     p1Y: 0,
+    p1Vx: 0,
     p1Vy: 0,
+    p1Facing: 1,
+    p1JumpDir: 'vertical',
+    p1JumpOriginX: 0,
+    p1JumpHeldMs: 0,
+    p1ShortHopPending: false,
+    p1SuperJumpActive: false,
+    p1DoubleJumpUsed: false,
+    p1AirDashUsed: false,
+    p1AirDashMs: 0,
+    p1DashMs: 0,
+    p1BackDashMs: 0,
+    p1DashDir: 1,
+    p1FastFalling: false,
+    p1LastCrouchAtMs: -9999,
+    p1LastTapLeftAtMs: -9999,
+    p1LastTapRightAtMs: -9999,
+    elapsedMs: 0,
+    p1TrailPoints: [],
     p1Hp: 100,
     p2Hp: 100,
     combo: 0,
@@ -1568,7 +1679,26 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     combatStateRef.current = {
       p1X: -6,
       p1Y: 0,
+      p1Vx: 0,
       p1Vy: 0,
+      p1Facing: 1,
+      p1JumpDir: 'vertical',
+      p1JumpOriginX: -6,
+      p1JumpHeldMs: 0,
+      p1ShortHopPending: false,
+      p1SuperJumpActive: false,
+      p1DoubleJumpUsed: false,
+      p1AirDashUsed: false,
+      p1AirDashMs: 0,
+      p1DashMs: 0,
+      p1BackDashMs: 0,
+      p1DashDir: 1,
+      p1FastFalling: false,
+      p1LastCrouchAtMs: -9999,
+      p1LastTapLeftAtMs: -9999,
+      p1LastTapRightAtMs: -9999,
+      elapsedMs: 0,
+      p1TrailPoints: [],
       p1Hp: 100,
       p2Hp: 100,
       combo: 0,
@@ -1580,29 +1710,214 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     };
     setCombatHud({ p1Hp: 100, p2Hp: 100, combo: 0, banner: 'COMBATE ACTIVO' });
 
+    const controls = combatControls || DEFAULT_FIGHTING_CONTROLS;
+    const leftKey = normalizeInputKey(controls.moveLeft);
+    const rightKey = normalizeInputKey(controls.moveRight);
+    const jumpKey = normalizeInputKey(controls.jump);
+    const crouchKey = normalizeInputKey(controls.crouch);
+    const dashKey = normalizeInputKey(controls.dash);
+    const attackKeys = new Set([
+      normalizeInputKey(controls.lightAttack),
+      normalizeInputKey(controls.mediumAttack),
+      normalizeInputKey(controls.heavyAttack),
+      normalizeInputKey(controls.special),
+      normalizeInputKey(controls.hyper),
+      ...controls.customInputs.map((c) => normalizeInputKey(c.key)),
+    ]);
+
+    const allowedTestKeys = new Set([
+      leftKey,
+      rightKey,
+      jumpKey,
+      crouchKey,
+      normalizeInputKey(controls.guard),
+      normalizeInputKey(controls.lightAttack),
+      normalizeInputKey(controls.mediumAttack),
+      normalizeInputKey(controls.heavyAttack),
+      normalizeInputKey(controls.special),
+      normalizeInputKey(controls.hyper),
+      dashKey,
+      ...controls.customInputs.map((c) => normalizeInputKey(c.key)),
+    ]);
+
+    const getCanvasMoveScale = () => Math.max(0.18, Math.min(1.4, height / 220));
+
+    const launchCanvasJump = (
+      dir: FightingJumpDirection,
+      opts?: { superJump?: boolean; isDoubleJump?: boolean }
+    ) => {
+      const cs = combatStateRef.current;
+      const m = combatMovementRef.current;
+      const s = getCanvasMoveScale();
+      const isSuper = Boolean(opts?.superJump && m.enableSuperJump);
+      const heightScale = isSuper ? 1.36 : opts?.isDoubleJump ? 0.85 : 1.0;
+      const speedScale = isSuper ? 1.24 : 1.0;
+      const peakH = Math.max(8, m.jumpHeight * heightScale * s);
+      const g = Math.max(80, m.gravity * s);
+      const vy0 = computeJumpLaunchVelocity(peakH, g);
+      const vx0 =
+        dir === 'forward'
+          ? cs.p1Facing * m.forwardJumpSpeed * speedScale * s
+          : dir === 'backward'
+          ? -cs.p1Facing * m.backwardJumpSpeed * speedScale * s
+          : 0;
+      cs.p1Vy = vy0;
+      cs.p1Vx = vx0;
+      cs.p1JumpDir = dir;
+      cs.p1SuperJumpActive = isSuper;
+      cs.p1FastFalling = false;
+      cs.p1AirDashMs = 0;
+      if (!opts?.isDoubleJump) {
+        cs.p1JumpOriginX = cs.p1X;
+        cs.p1TrailPoints = [{ x: cs.p1X, y: cs.p1Y }];
+        cs.p1DoubleJumpUsed = false;
+        cs.p1AirDashUsed = false;
+      } else {
+        cs.p1DoubleJumpUsed = true;
+      }
+      cs.p1ShortHopPending = Boolean(m.enableShortHop && !isSuper && !opts?.isDoubleJump);
+      cs.p1JumpHeldMs = 0;
+    };
+
+    const launchCanvasDash = (directionSign: 1 | -1, isAirborne: boolean) => {
+      const cs = combatStateRef.current;
+      const m = combatMovementRef.current;
+      const s = getCanvasMoveScale();
+      if (isAirborne) {
+        if (!m.enableAirDash || cs.p1AirDashUsed) return;
+        cs.p1AirDashUsed = true;
+        cs.p1AirDashMs = 175;
+        cs.p1DashDir = directionSign;
+        cs.p1Vx = directionSign * m.runSpeed * 1.15 * s;
+        cs.p1Vy = 0;
+        return;
+      }
+      const isForward = directionSign === cs.p1Facing;
+      if (isForward && !m.enableForwardDash) return;
+      if (!isForward && !m.enableBackDash) return;
+      if (isForward) {
+        cs.p1DashMs = 230;
+        cs.p1BackDashMs = 0;
+        cs.p1DashDir = directionSign;
+      } else {
+        cs.p1BackDashMs = 210;
+        cs.p1DashMs = 0;
+        cs.p1DashDir = directionSign;
+        cs.p1Vy = -115 * s;
+        cs.p1Vx = directionSign * m.backDashSpeed * s;
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) return;
-      const k = e.key.toLowerCase();
-      combatKeysRef.current[k] = true;
+      const k = normalizeInputKey(e.key);
+      if (k === 'escape' || k === 'r' || k === ' ' || k.startsWith('arrow') || allowedTestKeys.has(k)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const cs = combatStateRef.current;
+      const keys = combatKeysRef.current;
+      const inAir = cs.p1Y < -1.5;
+
+      // Double-tap Left / Right dash & air-dash detection on fresh keydown
+      if (!e.repeat) {
+        if (k === leftKey || k === 'arrowleft') {
+          if (cs.elapsedMs - cs.p1LastTapLeftAtMs < 240) {
+            launchCanvasDash(-1, inAir);
+          }
+          cs.p1LastTapLeftAtMs = cs.elapsedMs;
+        } else if (k === rightKey || k === 'arrowright') {
+          if (cs.elapsedMs - cs.p1LastTapRightAtMs < 240) {
+            launchCanvasDash(1, inAir);
+          }
+          cs.p1LastTapRightAtMs = cs.elapsedMs;
+        }
+      }
+
+      if (e.repeat && (k === jumpKey || k === 'arrowup' || k === dashKey || attackKeys.has(k))) {
+        return;
+      }
+
+      keys[k] = true;
+
       if (k === 'escape') {
         onExitCombatTest?.();
       } else if (k === 'r') {
-        combatStateRef.current.p1X = -6;
-        combatStateRef.current.p1Y = 0;
-        combatStateRef.current.p1Vy = 0;
-        combatStateRef.current.p1Hp = 100;
-        combatStateRef.current.p2Hp = 100;
-        combatStateRef.current.combo = 0;
-        combatStateRef.current.lastHitBanner = 'ROUND RESET';
+        cs.p1X = -6;
+        cs.p1Y = 0;
+        cs.p1Vx = 0;
+        cs.p1Vy = 0;
+        cs.p1JumpOriginX = -6;
+        cs.p1TrailPoints = [];
+        cs.p1DashMs = 0;
+        cs.p1BackDashMs = 0;
+        cs.p1AirDashMs = 0;
+        cs.p1DoubleJumpUsed = false;
+        cs.p1AirDashUsed = false;
+        cs.p1FastFalling = false;
+        cs.p1SuperJumpActive = false;
+        cs.p1Hp = 100;
+        cs.p2Hp = 100;
+        cs.combo = 0;
+        cs.lastHitBanner = 'ROUND RESET';
         setCombatHud({ p1Hp: 100, p2Hp: 100, combo: 0, banner: 'ROUND RESET' });
-      } else if (['j', 'k', 'l', ' '].includes(k) && !combatStateRef.current.attacking) {
-        combatStateRef.current.attacking = true;
-        combatStateRef.current.attackFrameIdx = 0;
-        combatStateRef.current.attackTimerMs = 0;
+      } else if (k === crouchKey || k === 'arrowdown') {
+        cs.p1LastCrouchAtMs = cs.elapsedMs;
+        if (inAir && combatMovementRef.current.enableFastFall && cs.p1Vy >= -45 * getCanvasMoveScale()) {
+          cs.p1FastFalling = true;
+          cs.p1Vy = Math.max(cs.p1Vy, 155 * getCanvasMoveScale());
+        }
+      } else if (k === jumpKey || k === 'arrowup') {
+        const movingLeft = Boolean(keys[leftKey] || keys['arrowleft']);
+        const movingRight = Boolean(keys[rightKey] || keys['arrowright']);
+        const dir: FightingJumpDirection =
+          (cs.p1Facing === 1 && movingRight) || (cs.p1Facing === -1 && movingLeft)
+            ? 'forward'
+            : (cs.p1Facing === 1 && movingLeft) || (cs.p1Facing === -1 && movingRight)
+            ? 'backward'
+            : 'vertical';
+        const m = combatMovementRef.current;
+        const isSuperTrigger =
+          m.enableSuperJump &&
+          (Boolean(keys[crouchKey] || keys['arrowdown']) || cs.elapsedMs - cs.p1LastCrouchAtMs < 260);
+        if (!inAir) {
+          launchCanvasJump(dir, { superJump: isSuperTrigger });
+        } else if (m.enableDoubleJump && !cs.p1DoubleJumpUsed) {
+          launchCanvasJump(dir, { isDoubleJump: true });
+        }
+      } else if (k === dashKey) {
+        const movingLeft = Boolean(keys[leftKey] || keys['arrowleft']);
+        const movingRight = Boolean(keys[rightKey] || keys['arrowright']);
+        const dirSign: 1 | -1 = movingLeft && !movingRight ? -1 : movingRight && !movingLeft ? 1 : cs.p1Facing;
+        launchCanvasDash(dirSign, inAir);
+      } else if ((attackKeys.has(k) || k === ' ') && !cs.attacking) {
+        cs.attacking = true;
+        cs.attackFrameIdx = 0;
+        cs.attackTimerMs = 0;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      combatKeysRef.current[e.key.toLowerCase()] = false;
+      const k = normalizeInputKey(e.key);
+      combatKeysRef.current[k] = false;
+      const cs = combatStateRef.current;
+      if (k === crouchKey || k === 'arrowdown') {
+        cs.p1LastCrouchAtMs = cs.elapsedMs;
+      }
+      if (
+        (k === jumpKey || k === 'arrowup') &&
+        cs.p1ShortHopPending &&
+        cs.p1JumpHeldMs < 120 &&
+        cs.p1Vy < 0
+      ) {
+        const m = combatMovementRef.current;
+        const s = getCanvasMoveScale();
+        const shortVy = computeJumpLaunchVelocity(
+          Math.max(8, m.jumpHeight * 0.54 * s),
+          Math.max(80, m.gravity * s)
+        );
+        cs.p1Vy = Math.max(cs.p1Vy, shortVy);
+        cs.p1ShortHopPending = false;
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1610,7 +1925,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [combatTestActive, onExitCombatTest]);
+  }, [combatTestActive, onExitCombatTest, combatControls, height]);
 
   // Center once on load & auto-fit cleanly whenever document dimensions change to a large canvas
   const initializedRef = useRef<boolean>(false);
@@ -1742,10 +2057,30 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     updateSelectionLivePreview,
   ]);
 
+  useEffect(() => {
+    if (combatTestActive || fightingTestLocked) {
+      setIsSpaceDown(false);
+      setIsCtrlTempDirectSelect(false);
+      setActiveKeyMods({ shift: false, alt: false, ctrl: false });
+    }
+  }, [combatTestActive, fightingTestLocked]);
+
   // Keyboard listener for Spacebar pan, live selection modifiers, Ctrl temp Direct Select on Line, Ctrl+D / Escape / Enter / Delete
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isInput = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName);
+      if (combatTestActive || fightingTestLocked) return;
+      if (
+        document.querySelector(
+          '[data-studio-top-layer="modal"], [data-studio-top-layer="command"], [data-studio-top-layer="critical"]'
+        )
+      ) {
+        return;
+      }
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      const isInput = Boolean(
+        targetEl?.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl?.tagName || '')
+      );
       if (!isInput) {
         setActiveKeyMods((prev) =>
           prev.shift === e.shiftKey && prev.alt === e.altKey && prev.ctrl === (e.ctrlKey || e.metaKey)
@@ -1942,6 +2277,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     handleCancelVectorDraft,
     handleConfirmVectorDraft,
     onSmartDelete,
+    combatTestActive,
+    fightingTestLocked,
   ]);
 
   const zoomAtClientPoint = useCallback(
@@ -2042,8 +2379,8 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     };
   }, [zoom]);
 
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
+  const handleWheel = (e: WheelEvent | React.WheelEvent) => {
+    if (e.cancelable) e.preventDefault();
     const wantsZoom =
       e.ctrlKey || e.metaKey || e.altKey || (wheelNavMode === 'zoom' && !e.shiftKey);
 
@@ -2079,6 +2416,18 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       }));
     }
   };
+
+  const handleWheelRef = useRef(handleWheel);
+  handleWheelRef.current = handleWheel;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeWheel = (ev: WheelEvent) => {
+      handleWheelRef.current(ev);
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, []);
 
   // Render Canvas
   const renderCanvas = useCallback(() => {
@@ -2478,6 +2827,54 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       ctx.globalAlpha = 1.0;
     }
 
+    // 4B. Papel Cebolla de Referencia (Frame anterior + actual + posterior sobre la propia referencia)
+    if (!isPlaying && !combatTestActive) {
+      for (const refLyr of activeFrame.layers) {
+        if (!refLyr.visible || refLyr.layerType !== 'reference' || !refLyr.referenceConfig?.onionSkinEnabled) {
+          continue;
+        }
+        const refGroupState = resolveGroupVisibilityAndOpacity(refLyr.groupId, layerGroups);
+        if (!refGroupState.visible) continue;
+        const cfg = refLyr.referenceConfig;
+        const prevFrameObj = curRenderFrameIdx > 0 ? allFrames[curRenderFrameIdx - 1] : undefined;
+        const prevRef = findMatchingReferenceLayerInFrame(prevFrameObj, refLyr);
+        if (prevRef && prevRef.visible) {
+          drawReferenceLayerOnContext(
+            ctx,
+            prevRef,
+            width,
+            height,
+            p1ShiftX * zoom,
+            p1ShiftY * zoom,
+            width * zoom,
+            height * zoom,
+            {
+              overrideAlpha: Math.max(0.05, Math.min(0.85, cfg.onionSkinPrevOpacity ?? 0.35)),
+              tintOverrideHex: '#fb923c',
+            }
+          );
+        }
+        const nextFrameObj = curRenderFrameIdx + 1 < allFrames.length ? allFrames[curRenderFrameIdx + 1] : undefined;
+        const nextRef = findMatchingReferenceLayerInFrame(nextFrameObj, refLyr);
+        if (nextRef && nextRef.visible) {
+          drawReferenceLayerOnContext(
+            ctx,
+            nextRef,
+            width,
+            height,
+            p1ShiftX * zoom,
+            p1ShiftY * zoom,
+            width * zoom,
+            height * zoom,
+            {
+              overrideAlpha: Math.max(0.05, Math.min(0.85, cfg.onionSkinNextOpacity ?? 0.25)),
+              tintOverrideHex: '#38bdf8',
+            }
+          );
+        }
+      }
+    }
+
     // 5. Render Layers of Active Frame
     // FAST PATH:
     //   A) Tiled 256×256 Large-Canvas / Spritesheet Engine: renders ONLY tiles intersecting virtualRect
@@ -2512,6 +2909,21 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           Math.min(1, (layer.opacity ?? 1) * fillOp * kf.opacityMultiplier * groupState.opacity)
         );
         if (effectiveOpacity <= 0.001) continue;
+
+        if (layer.layerType === 'reference') {
+          drawReferenceLayerOnContext(
+            ctx,
+            layer,
+            width,
+            height,
+            p1ShiftX * zoom,
+            p1ShiftY * zoom,
+            width * zoom,
+            height * zoom,
+            { overrideAlpha: getEffectiveReferenceAlpha(layer) * kf.opacityMultiplier * groupState.opacity }
+          );
+          continue;
+        }
 
         const isEditingTiled =
           !isPlaying &&
@@ -2705,6 +3117,36 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         );
         if (effectiveOpacity <= 0.001) continue;
 
+        if (layer.layerType === 'reference') {
+          const refCanvas = document.createElement('canvas');
+          refCanvas.width = Math.max(1, width);
+          refCanvas.height = Math.max(1, height);
+          const refCtx = refCanvas.getContext('2d');
+          if (refCtx) {
+            const refAlpha = Math.max(
+              0,
+              Math.min(1, getEffectiveReferenceAlpha(layer) * kf.opacityMultiplier * groupState.opacity)
+            );
+            if (refAlpha > 0.001) {
+              drawReferenceLayerOnContext(refCtx, layer, width, height, 0, 0, width, height, {
+                overrideAlpha: refAlpha,
+              });
+              const imgData = refCtx.getImageData(0, 0, width, height).data;
+              for (let y = 0; y < height; y++) {
+                const dstRow = composedGrid[y];
+                for (let x = 0; x < width; x++) {
+                  const off = (y * width + x) * 4;
+                  const a = imgData[off + 3];
+                  if (a <= 2) continue;
+                  const hex = `rgba(${imgData[off]},${imgData[off + 1]},${imgData[off + 2]},${(a / 255).toFixed(3)})`;
+                  dstRow[x] = blendHexColors(dstRow[x], hex, a / 255, layer.blendMode || 'normal');
+                }
+              }
+            }
+          }
+          continue;
+        }
+
         const blendMode: LayerBlendMode = layer.blendMode || 'normal';
         const activeLayerMask =
           isLiveMaskDraft && layer.mask
@@ -2878,6 +3320,127 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         onionConfig: onionSkinConfig,
         motionConfig: onionSkinConfig.motionPath,
       });
+    }
+
+    // Combat Test Live Jump Trajectory Preview Overlay
+    if (combatTestActive && combatMovementRef.current.showTrajectoryPreview) {
+      const cs = combatStateRef.current;
+      const m = combatMovementRef.current;
+      const controls = combatControls || DEFAULT_FIGHTING_CONTROLS;
+      const keys = combatKeysRef.current;
+      const leftKey = normalizeInputKey(controls.moveLeft);
+      const rightKey = normalizeInputKey(controls.moveRight);
+      const movingLeft = Boolean(keys[leftKey] || keys['arrowleft']);
+      const movingRight = Boolean(keys[rightKey] || keys['arrowright']);
+      const heldDir: FightingJumpDirection =
+        (cs.p1Facing === 1 && movingRight) || (cs.p1Facing === -1 && movingLeft)
+          ? 'forward'
+          : (cs.p1Facing === 1 && movingLeft) || (cs.p1Facing === -1 && movingRight)
+          ? 'backward'
+          : 'vertical';
+      const activeDir = cs.p1Y < -1.5 ? cs.p1JumpDir : heldDir;
+      const originX = cs.p1Y < -1.5 ? cs.p1JumpOriginX : cs.p1X;
+      const s = Math.max(0.18, Math.min(1.4, height / 220));
+      const scaledCfg: FightingMovementConfig = {
+        ...m,
+        jumpHeight: m.jumpHeight * s,
+        gravity: m.gravity * s,
+        forwardJumpSpeed: m.forwardJumpSpeed * s,
+        backwardJumpSpeed: m.backwardJumpSpeed * s,
+      };
+      const baseAnchorX = globalPivot.x;
+      const baseAnchorY = Math.min(height - 2, Math.max(4, globalPivot.y));
+      const arc = computeJumpTrajectoryArc(scaledCfg, activeDir, cs.p1Facing, {
+        originX,
+        originY: 0,
+        superJump: cs.p1Y < -1.5 ? cs.p1SuperJumpActive : false,
+        steps: 24,
+      });
+
+      if (cs.p1Y >= -1.5) {
+        (['forward', 'vertical', 'backward'] as FightingJumpDirection[]).forEach((dir) => {
+          if (dir === activeDir) return;
+          const ghost = computeJumpTrajectoryArc(scaledCfg, dir, cs.p1Facing, {
+            originX,
+            originY: 0,
+            steps: 16,
+          });
+          ctx.save();
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ghost.points.forEach((pt, idx) => {
+            const sx = (baseAnchorX + pt.x) * zoom;
+            const sy = (baseAnchorY + pt.y) * zoom;
+            if (idx === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          });
+          ctx.stroke();
+          ctx.restore();
+        });
+      }
+
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      arc.points.forEach((pt, idx) => {
+        const sx = (baseAnchorX + pt.x) * zoom;
+        const sy = (baseAnchorY + pt.y) * zoom;
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (cs.p1TrailPoints.length > 1) {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.78)';
+        cs.p1TrailPoints.forEach((tp) => {
+          ctx.fillRect((baseAnchorX + tp.x) * zoom - 1.5, (baseAnchorY + tp.y) * zoom - 1.5, 3, 3);
+        });
+      }
+
+      const startSx = (baseAnchorX + arc.start.x) * zoom;
+      const startSy = (baseAnchorY + arc.start.y) * zoom;
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(startSx, startSy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      const apexSx = (baseAnchorX + arc.apex.x) * zoom;
+      const apexSy = (baseAnchorY + arc.apex.y) * zoom;
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(apexSx, apexSy - 4.5);
+      ctx.lineTo(apexSx + 4.5, apexSy);
+      ctx.lineTo(apexSx, apexSy + 4.5);
+      ctx.lineTo(apexSx - 4.5, apexSy);
+      ctx.closePath();
+      ctx.fill();
+
+      const fallSx = (baseAnchorX + arc.descentSample.x) * zoom;
+      const fallSy = (baseAnchorY + arc.descentSample.y) * zoom;
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.moveTo(fallSx - 3, fallSy - 3);
+      ctx.lineTo(fallSx + 3, fallSy - 3);
+      ctx.lineTo(fallSx, fallSy + 3.5);
+      ctx.closePath();
+      ctx.fill();
+
+      const landSx = (baseAnchorX + arc.landing.x) * zoom;
+      const landSy = (baseAnchorY + arc.landing.y) * zoom;
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(landSx - 4, landSy - 4);
+      ctx.lineTo(landSx + 4, landSy + 4);
+      ctx.moveTo(landSx + 4, landSy - 4);
+      ctx.lineTo(landSx - 4, landSy + 4);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Quick Mask Ruby Overlay Preview when enabled on active layer
@@ -4213,7 +4776,13 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       ctx.restore();
     }
 
-    if (!isPlaying && !combatTestActive && workMode === 'tileset' && tilesetConfig) {
+    if (
+      !isPlaying &&
+      !combatTestActive &&
+      workMode === 'stage' &&
+      tilesetConfig &&
+      (tilesetConfig.showBlockGrid || tilesetConfig.showSeamChecker || tilesetConfig.showRepeat3x3)
+    ) {
       const canvasW = width * zoom;
       const canvasH = height * zoom;
       ctx.save();
@@ -4469,6 +5038,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     referenceGroups,
     activeReferenceId,
     combatTestActive,
+    combatMovement,
     layerGroups,
     transformSession,
     transformHoverRotCorner,
@@ -4630,7 +5200,12 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         }
       }
       onCreateTextLayer(`Texto "${textInput.trim().slice(0, 14)}"`, layerGrid);
-    } else if (!currentLayer.locked && !currentLayer.lockPixels && currentLayer.layerType !== 'adjustment') {
+    } else if (
+      !currentLayer.locked &&
+      !currentLayer.lockPixels &&
+      currentLayer.layerType !== 'adjustment' &&
+      !isReferenceLocked(currentLayer, 'edit')
+    ) {
       const nextGrid = currentLayer.pixels.map((r) => [...r]);
       for (const p of raster.pixels) {
         const tx = textAnchor.x + p.x;
@@ -4711,17 +5286,84 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       if (combatTestActive) {
         const cs = combatStateRef.current;
         const keys = combatKeysRef.current;
+        const controls = combatControls || DEFAULT_FIGHTING_CONTROLS;
+        const m = combatMovementRef.current;
+        const s = Math.max(0.18, Math.min(1.4, height / 220));
+        const leftKey = normalizeInputKey(controls.moveLeft);
+        const rightKey = normalizeInputKey(controls.moveRight);
+        const jumpKey = normalizeInputKey(controls.jump);
+        const crouchKey = normalizeInputKey(controls.crouch);
+        const movingLeft = Boolean(keys[leftKey] || keys['arrowleft']);
+        const movingRight = Boolean(keys[rightKey] || keys['arrowright']);
+        const jumpHeld = Boolean(keys[jumpKey] || keys['arrowup']);
+        const crouching = Boolean(keys[crouchKey] || keys['arrowdown']) && cs.p1Y >= 0;
         const dtSec = delta / 1000;
-        if (keys['a'] || keys['arrowleft']) cs.p1X = Math.max(-Math.floor(width / 2), cs.p1X - 24 * dtSec);
-        if (keys['d'] || keys['arrowright']) cs.p1X = Math.min(Math.floor(width / 2), cs.p1X + 24 * dtSec);
-        if ((keys['w'] || keys['arrowup']) && cs.p1Y >= 0) {
-          cs.p1Vy = -46;
+        cs.elapsedMs += delta;
+
+        // Grounded facing toward dummy opponent when enabled
+        if (cs.p1Y >= 0 && dummyOpponent.enabled && Math.abs(dummyOpponent.distance - cs.p1X) > 2) {
+          cs.p1Facing = dummyOpponent.distance >= cs.p1X ? 1 : -1;
         }
-        cs.p1Y += cs.p1Vy * dtSec;
-        cs.p1Vy += 120 * dtSec;
-        if (cs.p1Y > 0) {
-          cs.p1Y = 0;
-          cs.p1Vy = 0;
+
+        // Short hop hold timer cutoff
+        if (cs.p1Y < 0 && jumpHeld) {
+          cs.p1JumpHeldMs += delta;
+          if (cs.p1JumpHeldMs >= 120) {
+            cs.p1ShortHopPending = false;
+          }
+        }
+
+        const minX = -Math.floor(width * 0.65);
+        const maxX = Math.floor(width * 0.65);
+
+        if (cs.p1AirDashMs > 0) {
+          cs.p1AirDashMs = Math.max(0, cs.p1AirDashMs - delta);
+          cs.p1X += cs.p1Vx * dtSec;
+        } else if (cs.p1BackDashMs > 0) {
+          cs.p1BackDashMs = Math.max(0, cs.p1BackDashMs - delta);
+          cs.p1X += cs.p1Vx * dtSec;
+        } else if (cs.p1DashMs > 0) {
+          cs.p1DashMs = Math.max(0, cs.p1DashMs - delta);
+          cs.p1X += cs.p1DashDir * m.runSpeed * s * dtSec;
+        } else if (cs.p1Y < 0) {
+          const steerInput = (movingRight ? 1 : 0) - (movingLeft ? 1 : 0);
+          if (steerInput !== 0 && m.airSpeed > 0) {
+            const targetDrift = steerInput * Math.max(m.airSpeed * s, Math.abs(cs.p1Vx));
+            cs.p1Vx += (targetDrift - cs.p1Vx) * Math.min(1, dtSec * 4.5);
+          }
+          cs.p1X += cs.p1Vx * dtSec;
+        } else if (!crouching) {
+          const dirInput = (movingRight ? 1 : 0) - (movingLeft ? 1 : 0);
+          cs.p1X += dirInput * m.walkSpeed * s * dtSec;
+          cs.p1Vx = 0;
+        }
+        cs.p1X = Math.max(minX, Math.min(maxX, cs.p1X));
+
+        // Vertical gravity & landing
+        if (cs.p1AirDashMs > 0) {
+          // momentary horizontal air dash float
+        } else if (cs.p1Y < 0 || cs.p1Vy < 0) {
+          const gMul = cs.p1FastFalling ? 1.85 : 1;
+          const effG = Math.max(80, m.gravity * s);
+          cs.p1Y += cs.p1Vy * dtSec + 0.5 * effG * gMul * dtSec * dtSec;
+          cs.p1Vy += effG * gMul * dtSec;
+          if (cs.p1TrailPoints.length < 36) {
+            const lastTp = cs.p1TrailPoints[cs.p1TrailPoints.length - 1];
+            if (!lastTp || Math.hypot(cs.p1X - lastTp.x, cs.p1Y - lastTp.y) >= 2.2) {
+              cs.p1TrailPoints.push({ x: cs.p1X, y: cs.p1Y });
+            }
+          }
+          if (cs.p1Y >= 0) {
+            cs.p1Y = 0;
+            cs.p1Vy = 0;
+            cs.p1Vx = 0;
+            cs.p1JumpDir = 'vertical';
+            cs.p1DoubleJumpUsed = false;
+            cs.p1AirDashUsed = false;
+            cs.p1FastFalling = false;
+            cs.p1SuperJumpActive = false;
+            cs.p1ShortHopPending = false;
+          }
         }
         if (cs.hitCooldownMs > 0) cs.hitCooldownMs = Math.max(0, cs.hitCooldownMs - delta);
 
@@ -4880,6 +5522,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     onSelectFrame,
     onTogglePlay,
     renderCanvas,
+    combatControls,
   ]);
 
   useEffect(() => {
@@ -4947,6 +5590,14 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       e.button === 2 ||
       (e.altKey && !isSelectionToolActive)
     ) {
+      if (e.button === 2) {
+        rightPanTrackRef.current = {
+          active: true,
+          startX: e.clientX,
+          startY: e.clientY,
+          moved: false,
+        };
+      }
       setIsPanning(true);
       setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
       return;
@@ -5068,6 +5719,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
     // PRIORITY 0.8: Interactive Parametric Shapes (Handle Drag + Selection + Direct Transform)
     if (
       !currentLayer.locked &&
+      !isReferenceLocked(currentLayer, 'edit') &&
       !transformSession &&
       onUpdateLayerParametricShapes &&
       canvasRef.current &&
@@ -5176,7 +5828,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       onUpdateLayerVectorPaths &&
       vectorConfig
     ) {
-      if (currentLayer.locked) return;
+      if (currentLayer.locked || isReferenceLocked(currentLayer, 'edit')) return;
       const paths = currentLayer.vectorPaths ? [...currentLayer.vectorPaths] : [];
       const activePath = paths.find((p) => p.id === selectedVectorPathId) || null;
       const allNodes = paths.flatMap((p) => p.nodes);
@@ -5839,6 +6491,19 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         }
       }
 
+      // Reference Layer non-destructive Move (respects referenceConfig.lockMove)
+      if (currentLayer.layerType === 'reference') {
+        if (!isReferenceLocked(currentLayer, 'move') && onUpdateLayerReferenceConfig) {
+          refLayerDragRef.current = {
+            layerId: currentLayer.id,
+            startGrid: coords,
+            origOffsetX: currentLayer.referenceConfig?.offsetX ?? 0,
+            origOffsetY: currentLayer.referenceConfig?.offsetY ?? 0,
+          };
+        }
+        return;
+      }
+
       // Layer Content / Pixel translation (respect lockPosition, total lock & clipOutsideCanvas)
       if (!currentLayer.locked && !currentLayer.lockPosition) {
         setIsDraggingContent(true);
@@ -5964,7 +6629,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
     const canEditMaskNow = Boolean(editingMask && currentLayer.mask && !currentLayer.locked);
     if (currentLayer.locked) return;
-    if (!canEditMaskNow && (currentLayer.lockPixels || currentLayer.layerType === 'adjustment')) return;
+    if (!canEditMaskNow && (currentLayer.lockPixels || currentLayer.layerType === 'adjustment' || isReferenceLocked(currentLayer, 'edit'))) return;
 
     setIsDrawing(true);
     setDragStartPoint(coords);
@@ -6557,7 +7222,49 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
       tileDragStartCellRef.current = { tx, ty };
       tileLastCellRef.current = { tx, ty };
-      applySingleTileCell(tx, ty);
+      if (
+        tileToolConfig.paintMode === 'multi' &&
+        tileToolConfig.mode !== 'erase' &&
+        activeTileset &&
+        tileToolConfig.multiTileIds &&
+        tileToolConfig.multiTileIds.length > 1
+      ) {
+        const cols = Math.max(1, tileToolConfig.multiCols || 2);
+        tileToolConfig.multiTileIds.forEach((mId, idx) => {
+          const item = activeTileset.tiles.find((t) => t.id === mId);
+          if (!item) return;
+          const ox = idx % cols;
+          const oy = Math.floor(idx / cols);
+          const cx = tx + ox;
+          const cy = ty + oy;
+          const mKey = `${activeTileset.id}:${item.id}`;
+          draftTileMapRef.current![`${cx},${cy}`] = mKey;
+          if (tileToolConfig.autotile) {
+            updateAutotileAroundCell(
+              draftPixelsRef.current,
+              draftTileMapRef.current!,
+              cx,
+              cy,
+              tileSz,
+              width,
+              height,
+              findTileByKey
+            );
+          } else {
+            stampTilePixelsOntoGrid(
+              draftPixelsRef.current,
+              cx,
+              cy,
+              tileSz,
+              item.pixels,
+              width,
+              height
+            );
+          }
+        });
+      } else {
+        applySingleTileCell(tx, ty);
+      }
       renderCanvas();
       return;
     }
@@ -7748,6 +8455,18 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
+    // 2B. Reference Layer non-destructive Offset drag
+    if (refLayerDragRef.current && unclampedCoords && onUpdateLayerReferenceConfig) {
+      const rd = refLayerDragRef.current;
+      const dx = unclampedCoords.x - rd.startGrid.x;
+      const dy = unclampedCoords.y - rd.startGrid.y;
+      onUpdateLayerReferenceConfig(rd.layerId, {
+        offsetX: rd.origOffsetX + dx,
+        offsetY: rd.origOffsetY + dy,
+      });
+      return;
+    }
+
     // 3. Move Tool: Drag Layer Content (real-time live pixel preview with non-destructive off-canvas storage)
     if (isDraggingContent && unclampedCoords && contentDragStart && contentOriginalPixelsRef.current) {
       let dx = unclampedCoords.x - contentDragStart.x;
@@ -8383,6 +9102,11 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
       return;
     }
 
+    if (refLayerDragRef.current) {
+      refLayerDragRef.current = null;
+      return;
+    }
+
     if (isDraggingContent) {
       setIsDraggingContent(false);
       setContentDragStart(null);
@@ -8717,8 +9441,23 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
   return (
     <div 
       ref={containerRef}
-      onWheel={handleWheel}
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const tracked = rightPanTrackRef.current;
+        const wasDragPan = Boolean(tracked?.moved);
+        rightPanTrackRef.current = null;
+        if (wasDragPan) return;
+        const hasCallbacks =
+          Boolean(onRequestSaveSelectionAsAsset) ||
+          Boolean(onRequestSaveLayerAsAsset) ||
+          Boolean(onRequestSaveCanvasAsAsset);
+        if (!hasCallbacks) return;
+        setIsPanning(false);
+        setCanvasContextMenu({
+          x: Math.min(e.clientX, window.innerWidth - 240),
+          y: Math.min(e.clientY, window.innerHeight - 160),
+        });
+      }}
       onMouseDownCapture={() => onUiContextFocus?.()}
       onPointerDownCapture={(e) => {
         // Free Panning from ANYWHERE in the viewport (empty area, outer camera zone, over camera references, or over canvas)
@@ -8799,6 +9538,7 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
         onOpenGuidesModal={onOpenGuidesModal}
         onFocusGuidesContext={onFocusGuidesContext}
         workMode={workMode}
+        fightingTestLocked={combatTestActive || fightingTestLocked}
       />
 
       {/* Temporary Spacebar Hand Tool Indicator */}
@@ -8878,40 +9618,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
               cursor: isTransformRotateCursor ? rotateSvgCursor : undefined,
             }}
           />
-
-          {/* 2.5D Dummie Canvas Reference Overlay (non-blocking guide over active sprite) */}
-          {dummiePose?.display?.overlayOnCanvas &&
-            (() => {
-              const cw = Math.max(1, Math.round(width * zoom));
-              const ch = Math.max(1, Math.round(height * zoom));
-              const proj = projectDummie25D(dummiePose);
-              const unitPx =
-                (ch * (dummiePose.display.canvasScale || 0.85)) /
-                Math.max(0.25, proj.bounds.height);
-              const cx = cw * (dummiePose.display.canvasOffsetX ?? 0.5);
-              const cy = ch * (dummiePose.display.canvasOffsetY ?? 0.52);
-              const toCanvasScreen = (x: number, y: number) => ({
-                x: cx + (x - proj.bounds.centerX) * unitPx,
-                y: cy + (y - proj.bounds.centerY) * unitPx,
-              });
-              return (
-                <svg
-                  width={cw}
-                  height={ch}
-                  viewBox={`0 0 ${cw} ${ch}`}
-                  className="pointer-events-none absolute inset-0"
-                  style={{ opacity: dummiePose.display.overlayOpacity ?? 0.65 }}
-                >
-                  <DummieSvgRenderer
-                    pose={dummiePose}
-                    projection={proj}
-                    toScreen={toCanvasScreen}
-                    unitScalePx={unitPx}
-                    interactive={false}
-                  />
-                </svg>
-              );
-            })()}
         </div>
 
         {/* Visual Canvas Edit Tool Overlay (Sibling of canvasBoxRef so expansion outside bounds is NEVER clipped) */}
@@ -8980,7 +9686,6 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           }}
           onWheel={(e) => {
             if (!onChangePureRefConfig) return;
-            e.preventDefault();
             e.stopPropagation();
             const factor = e.deltaY < 0 ? 1.1 : 0.9;
             const nextZoom = Math.max(0.25, Math.min(4, Number(((pureRefConfig.zoom || 1) * factor).toFixed(2))));
@@ -9361,7 +10066,15 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
             </div>
           </div>
           <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-300">
-            <span>Controles: A/D Mover · W Saltar · J/K/L Atacar · R Reset</span>
+            <span className="truncate">
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).moveLeft)}/
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).moveRight)} Mover ·{' '}
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).jump)} Salto (Dir.) ·{' '}
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).dash)} Dash ·{' '}
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).lightAttack)}/
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).mediumAttack)}/
+              {formatKeyDisplay((combatControls || DEFAULT_FIGHTING_CONTROLS).heavyAttack)} Atacar · R Reset
+            </span>
             <span className="text-amber-300 font-bold">{combatHud.banner}</span>
             {onExitCombatTest && (
               <button
@@ -10042,7 +10755,11 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
 
               <button
                 type="button"
-                disabled={currentLayer.locked || currentLayer.layerType === 'adjustment'}
+                disabled={
+                  currentLayer.locked ||
+                  currentLayer.layerType === 'adjustment' ||
+                  isReferenceLocked(currentLayer, 'edit')
+                }
                 onClick={() => commitTextTool(false)}
                 className="px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
                 style={{
@@ -10532,6 +11249,72 @@ export const CanvasViewport: React.FC<CanvasViewportProps> = ({
           </div>
         </div>
       )}
+
+      {/* Right-Click Canvas & Selection Save-as-Asset Context Menu */}
+      {canvasContextMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="fixed w-60 rounded-lg border shadow-2xl py-1 text-[11px] font-sans"
+            style={{
+              zIndex: STUDIO_Z.CONTEXT_MENU,
+              left: canvasContextMenu.x,
+              top: canvasContextMenu.y,
+              backgroundColor: 'var(--studio-bg-panel)',
+              borderColor: 'var(--studio-border-strong)',
+              color: 'var(--studio-text)',
+            }}
+          >
+            <div
+              className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider border-b mb-1"
+              style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-text-muted)' }}
+            >
+              Lienzo y Selección
+            </div>
+            {selection?.active && onRequestSaveSelectionAsAsset && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestSaveSelectionAsAsset();
+                  setCanvasContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-emerald-500/15 text-emerald-300 flex items-center gap-2 font-semibold"
+              >
+                <BoxSelect className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Guardar selección como Asset</span>
+              </button>
+            )}
+            {onRequestSaveLayerAsAsset && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestSaveLayerAsAsset();
+                  setCanvasContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-white/10 flex items-center gap-2"
+              >
+                <Layers className="w-3.5 h-3.5 text-amber-400" />
+                <span>Guardar capa actual como Asset</span>
+              </button>
+            )}
+            {onRequestSaveCanvasAsAsset && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestSaveCanvasAsAsset();
+                  setCanvasContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-white/10 flex items-center gap-2"
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 text-sky-400" />
+                <span>Guardar lienzo compuesto como Asset</span>
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

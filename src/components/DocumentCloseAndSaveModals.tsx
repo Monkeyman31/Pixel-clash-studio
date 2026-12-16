@@ -66,8 +66,6 @@ export const UnsavedDocumentCloseModal: React.FC<UnsavedDocumentCloseModalProps>
     ? isNewUnsaved
       ? '¿Desea guardar este documento antes de cerrarlo?'
       : `¿Desea guardar: ${documentName}?`
-    : isNewUnsaved
-    ? '¿Desea guardar este documento?'
     : actionContext === 'replace'
     ? 'Cambios sin guardar en el proyecto actual'
     : 'Este proyecto contiene cambios sin guardar.';
@@ -76,8 +74,6 @@ export const UnsavedDocumentCloseModal: React.FC<UnsavedDocumentCloseModalProps>
     ? isNewUnsaved
       ? `"${documentName}" es un documento nuevo sin guardar. Si elige Guardar se abrirá Guardar como... para elegir nombre y formato.`
       : `"${documentName}" tiene cambios sin guardar antes de cerrar la aplicación.`
-    : isNewUnsaved
-    ? `"${documentName}" es un documento nuevo sin ubicación de guardado. Si cierra sin guardar, perderá el contenido actual.`
     : actionContext === 'replace'
     ? `"${documentName}" tiene modificaciones pendientes. ¿Desea guardar antes de continuar?`
     : '¿Desea guardar antes de cerrar?';

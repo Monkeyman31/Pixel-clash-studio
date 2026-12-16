@@ -7,6 +7,9 @@ import {
   StageParallaxConfig,
   TilesetWorkspaceConfig,
   ToolType,
+  WorkModePanelSwitchBehavior,
+  WorkModeVisualBehaviorPreset,
+  WorkModeVisualPreferences,
 } from '../types';
 
 export interface SuggestedModeLayer {
@@ -33,6 +36,11 @@ export interface ModeAiCategory {
   promptHint: string;
 }
 
+export interface WorkModeQuickActionMeta {
+  id: 'suggested_layers' | 'mode_guides' | 'fighting_studio' | 'stage_builder' | 'tilesets' | 'hud_studio' | 'fx_generator' | 'fx_lab' | 'timeline_play' | 'ref_import' | 'export_mode';
+  label: string;
+}
+
 export interface WorkModeDefinition {
   id: ProjectWorkMode;
   label: string;
@@ -48,6 +56,8 @@ export interface WorkModeDefinition {
   suggestedLayers: SuggestedModeLayer[];
   templates: ModeTemplateMeta[];
   aiCategories: ModeAiCategory[];
+  tips: string[];
+  quickActions: WorkModeQuickActionMeta[];
 }
 
 export const DEFAULT_STAGE_PARALLAX_CONFIG: StageParallaxConfig = {
@@ -69,7 +79,7 @@ export const DEFAULT_STAGE_PARALLAX_CONFIG: StageParallaxConfig = {
 
 export const DEFAULT_TILESET_CONFIG: TilesetWorkspaceConfig = {
   tileSize: 16,
-  showBlockGrid: true,
+  showBlockGrid: false,
   showRepeat3x3: false,
   showSeamChecker: false,
   showAutotilePreview: true,
@@ -83,46 +93,234 @@ export const PARALLAX_SPEED_PRESETS = [
   { label: 'Primer plano', speed: 1.35, desc: '1.35×' },
 ];
 
+export const DEFAULT_WORK_MODE_COLORS: Record<ProjectWorkMode, string> = {
+  fighter: '#ef4444',   // Rojo
+  stage: '#10b981',     // Verde
+  animation: '#3b82f6', // Azul
+  fx: '#a855f7',        // Morado
+  custom: '#f59e0b',    // Ámbar configurable
+};
+
+export const WORK_MODE_BEHAVIOR_PRESETS: {
+  id: WorkModeVisualBehaviorPreset;
+  name: string;
+  shortName: string;
+  description: string;
+  settings: Omit<WorkModeVisualPreferences, 'behaviorPreset' | 'customModeColors'>;
+}[] = [
+  {
+    id: 'full_dynamic',
+    name: 'Modo 1 — Interfaz Dinámica Completa',
+    shortName: 'Dinámica Completa',
+    description: 'Cambia colores de acento, elementos visuales, paneles recomendados y consejos del modo.',
+    settings: {
+      changeColorsWithMode: true,
+      changeVisualElementsWithMode: true,
+      autoSwitchRecommendedPanels: true,
+      showModeTips: true,
+      showModeQuickActions: true,
+    },
+  },
+  {
+    id: 'color_only',
+    name: 'Modo 2 — Solo Cambio de Color',
+    shortName: 'Solo Color',
+    description: 'Mantiene tu distribución actual de paneles intacta; cambia únicamente color principal, acentos e indicadores.',
+    settings: {
+      changeColorsWithMode: true,
+      changeVisualElementsWithMode: false,
+      autoSwitchRecommendedPanels: false,
+      showModeTips: false,
+      showModeQuickActions: false,
+    },
+  },
+  {
+    id: 'functional_only',
+    name: 'Modo 3 — Solo Cambio Funcional',
+    shortName: 'Solo Funcional',
+    description: 'Cambia herramientas, paneles y ayudas relevantes al modo conservando intactos los colores globales.',
+    settings: {
+      changeColorsWithMode: false,
+      changeVisualElementsWithMode: false,
+      autoSwitchRecommendedPanels: true,
+      showModeTips: true,
+      showModeQuickActions: true,
+    },
+  },
+  {
+    id: 'conservative',
+    name: 'Modo 4 — Modo Conservador',
+    shortName: 'Conservador',
+    description: 'Conserva colores, interfaz y disposición sin cambios; cambia únicamente las herramientas disponibles del modo.',
+    settings: {
+      changeColorsWithMode: false,
+      changeVisualElementsWithMode: false,
+      autoSwitchRecommendedPanels: false,
+      showModeTips: false,
+      showModeQuickActions: false,
+    },
+  },
+];
+
+export const DEFAULT_WORK_MODE_VISUAL_PREFERENCES: WorkModeVisualPreferences = {
+  behaviorPreset: 'full_dynamic',
+  changeColorsWithMode: true,
+  changeVisualElementsWithMode: true,
+  autoSwitchRecommendedPanels: true,
+  showModeTips: true,
+  showModeQuickActions: true,
+  panelSwitchBehavior: 'ask',
+  customModeColors: { ...DEFAULT_WORK_MODE_COLORS },
+};
+
+const WORK_MODE_VISUAL_PREFS_STORAGE_KEY = 'pixelclash_workmode_visual_prefs_v1';
+
+export function normalizeProjectWorkMode(raw?: string | null): ProjectWorkMode {
+  switch (raw) {
+    case 'fighter':
+    case 'portrait':
+      return 'fighter';
+    case 'stage':
+    case 'tileset':
+      return 'stage';
+    case 'animation':
+    case 'cutscene':
+      return 'animation';
+    case 'fx':
+      return 'fx';
+    case 'hud_ui':
+    case 'custom':
+      return 'custom';
+    default:
+      return 'fighter';
+  }
+}
+
+export function applyWorkModeBehaviorPreset(
+  presetId: WorkModeVisualBehaviorPreset,
+  currentCustomColors?: Record<ProjectWorkMode, string>,
+  currentPanelSwitchBehavior?: WorkModePanelSwitchBehavior
+): WorkModeVisualPreferences {
+  const found =
+    WORK_MODE_BEHAVIOR_PRESETS.find((p) => p.id === presetId) || WORK_MODE_BEHAVIOR_PRESETS[0];
+  return {
+    behaviorPreset: found.id,
+    ...found.settings,
+    panelSwitchBehavior: currentPanelSwitchBehavior || 'ask',
+    customModeColors: {
+      ...DEFAULT_WORK_MODE_COLORS,
+      ...(currentCustomColors || {}),
+    },
+  };
+}
+
+export function loadWorkModeVisualPreferences(): WorkModeVisualPreferences {
+  try {
+    const raw = localStorage.getItem(WORK_MODE_VISUAL_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_WORK_MODE_VISUAL_PREFERENCES, customModeColors: { ...DEFAULT_WORK_MODE_COLORS } };
+    const parsed = JSON.parse(raw) as Partial<WorkModeVisualPreferences>;
+    return {
+      behaviorPreset: parsed.behaviorPreset || 'full_dynamic',
+      changeColorsWithMode: parsed.changeColorsWithMode ?? true,
+      changeVisualElementsWithMode: parsed.changeVisualElementsWithMode ?? true,
+      autoSwitchRecommendedPanels: parsed.autoSwitchRecommendedPanels ?? true,
+      showModeTips: parsed.showModeTips ?? true,
+      showModeQuickActions: parsed.showModeQuickActions ?? true,
+      panelSwitchBehavior: parsed.panelSwitchBehavior || 'ask',
+      customModeColors: {
+        ...DEFAULT_WORK_MODE_COLORS,
+        ...(parsed.customModeColors || {}),
+      },
+    };
+  } catch {
+    return { ...DEFAULT_WORK_MODE_VISUAL_PREFERENCES, customModeColors: { ...DEFAULT_WORK_MODE_COLORS } };
+  }
+}
+
+export function saveWorkModeVisualPreferences(prefs: WorkModeVisualPreferences): void {
+  try {
+    localStorage.setItem(WORK_MODE_VISUAL_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveEffectiveModeAccent(
+  mode: ProjectWorkMode,
+  prefs: WorkModeVisualPreferences,
+  globalAccent: string
+): string {
+  if (!prefs.changeColorsWithMode) return globalAccent;
+  return prefs.customModeColors?.[mode] || WORK_MODES_REGISTRY[mode]?.accentColor || globalAccent;
+}
+
+export function getContrastTextForHex(hex: string): string {
+  const clean = (hex || '').replace('#', '').trim();
+  if (clean.length < 6) return '#ffffff';
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance > 0.54 ? '#0f172a' : '#ffffff';
+}
+
 export const WORK_MODES_REGISTRY: Record<ProjectWorkMode, WorkModeDefinition> = {
   fighter: {
     id: 'fighter',
-    label: 'Fighter',
+    label: 'Fighter Studio',
     shortLabel: 'Fighter',
-    badge: 'Combate',
-    accentColor: '#f59e0b',
-    description: 'Sprites de personajes de lucha: Hitboxes, Hurtboxes, Frame Data, Sparring y VFX de combate.',
+    badge: 'Lucha & Retratos',
+    accentColor: DEFAULT_WORK_MODE_COLORS.fighter,
+    description:
+      'Personajes de lucha, animaciones por grupos, retratos/cut-ins, capas de referencia, Fighting Game Studio y sparring.',
     autoRulers: false,
     autoGuides: false,
     autoGrid: true,
     prioritizedTools: ['pencil', 'eraser', 'hitbox', 'dither', 'smear', 'line'],
-    recommendedPanels: ['layers', 'color', 'hitboxes', 'animation', 'workmode'],
+    recommendedPanels: ['combat', 'layers', 'workmode', 'references', 'ref_analysis'],
     suggestedLayers: [
-      { name: 'Boceto / Pose', colorTag: '#64748b', opacity: 0.6 },
-      { name: 'Línea / Silueta', colorTag: '#e2e8f0' },
-      { name: 'Cuerpo Base', colorTag: '#f59e0b' },
-      { name: 'Ropa y Armadura', colorTag: '#3b82f6' },
-      { name: 'Sombras Cel', colorTag: '#6366f1', blendMode: 'multiply', opacity: 0.75 },
-      { name: 'Brillos / FX Impacto', colorTag: '#22d3ee', blendMode: 'screen' },
+      { name: 'Sombra Dinámica', colorTag: '#64748b', opacity: 0.45 },
+      { name: 'Capa Personaje', colorTag: '#3b82f6' },
+      { name: 'FX Ataque', colorTag: '#06b6d4' },
+      { name: 'FX Aura', colorTag: '#f59e0b', blendMode: 'screen', opacity: 0.9 },
+      { name: 'FX Proyectil', colorTag: '#38bdf8' },
+      { name: 'Hit Sparks / Partículas', colorTag: '#f97316' },
     ],
-    templates: [],
+    templates: [
+      { id: 'portrait_fg', name: 'Fighting Cut-In', subtitle: 'Diagonal de Super Move', category: 'Fighting' },
+      { id: 'portrait_vn', name: 'Visual Novel Bust', subtitle: 'Marco de diálogo clásico', category: 'Retrato' },
+      { id: 'portrait_rpg', name: 'Medallón RPG', subtitle: 'Retrato cuadrado con bisel', category: 'Retrato' },
+      { id: 'hud_fighting', name: 'HUD Fighting Game', subtitle: 'Set arcade P1 / P2', category: 'HUD' },
+    ],
     aiCategories: [
       { id: 'idle_stance', label: 'Guardia / Idle', promptHint: 'fighting game martial arts idle stance sprite' },
       { id: 'heavy_strike', label: 'Golpe Fuerte', promptHint: 'dynamic fighting game heavy punch or kick impact pose' },
-      { id: 'special_move', label: 'Especial / Proyectil', promptHint: 'fighting game special move aura energy attack' },
+      { id: 'battle_cutin', label: 'Retrato / Super Move', promptHint: 'dramatic fighting game super move portrait cut-in intense lighting' },
+    ],
+    tips: [
+      'Mantén el personaje completo en Capa Personaje y separa únicamente FX externos (ataques, auras, proyectiles y sombras).',
+      'Nombra tus grupos como Idle, Walk, Normal 1, Special 1 o Hyper Move para asignarlos automáticamente en Fighting Game Studio.',
+    ],
+    quickActions: [
+      { id: 'fighting_studio', label: 'Fighting Studio' },
+      { id: 'hud_studio', label: 'Estilos & HUD' },
+      { id: 'ref_import', label: 'Capa Referencia' },
+      { id: 'suggested_layers', label: '+Personaje y FX' },
     ],
   },
   stage: {
     id: 'stage',
-    label: 'Stage',
+    label: 'Stage Studio',
     shortLabel: 'Stage',
-    badge: 'Escenarios',
-    accentColor: '#10b981',
-    description: 'Escenarios, fondos multi-capa con parallax real, guías de horizonte, suelo jugable y cámara.',
+    badge: 'Escenarios & Tiles',
+    accentColor: DEFAULT_WORK_MODE_COLORS.stage,
+    description:
+      'Escenarios multi-capa, Tilesets modulares (3×3 y autotile), Props 2.5D, Decoración, Parallax de 5 planos y Constructor Modular.',
     autoRulers: true,
     autoGuides: true,
     autoGrid: true,
     prioritizedTools: ['tile', 'pencil', 'bucket', 'dither', 'rectangle', 'line', 'move'],
-    recommendedPanels: ['workmode', 'tilesets', 'layers', 'color', 'brushes', 'ai'],
+    recommendedPanels: ['stage_builder', 'tilesets', 'workmode', 'layers'],
     suggestedLayers: [
       { name: 'Cielo', parallaxSpeed: 0.1, stagePlane: 'sky', stageRole: 'fondo', colorTag: '#38bdf8' },
       { name: 'Fondo lejano', parallaxSpeed: 0.25, stagePlane: 'far', stageRole: 'parallax', colorTag: '#6366f1' },
@@ -133,186 +331,109 @@ export const WORK_MODES_REGISTRY: Record<ProjectWorkMode, WorkModeDefinition> = 
       { name: 'Efectos ambientales', parallaxSpeed: 1.15, stagePlane: 'fx', stageRole: 'fx', blendMode: 'screen', colorTag: '#22d3ee', opacity: 0.85 },
     ],
     templates: [
-      { id: 'stage_forest', name: 'Bosque', subtitle: '4 planos parallax', category: 'Bosque' },
-      { id: 'stage_city', name: 'Ciudad', subtitle: 'Skyline neón urbano', category: 'Ciudad' },
-      { id: 'stage_castle', name: 'Castillo', subtitle: 'Luna y murallas', category: 'Castillo' },
-      { id: 'stage_temple', name: 'Templo', subtitle: 'Pagoda / Columnas', category: 'Templo' },
-      { id: 'stage_lab', name: 'Laboratorio', subtitle: 'Cápsulas y acero', category: 'Laboratorio' },
-      { id: 'stage_desert', name: 'Desierto', subtitle: 'Dunas y crepúsculo', category: 'Desierto' },
-      { id: 'stage_beach', name: 'Playa', subtitle: 'Océano y palmeras', category: 'Playa' },
-      { id: 'stage_mountain', name: 'Montaña', subtitle: 'Cumbres y niebla', category: 'Montaña' },
-      { id: 'stage_space', name: 'Espacio', subtitle: 'Estación orbital', category: 'Espacio' },
+      { id: 'stage_forest', name: 'Bosque', subtitle: '4 planos parallax', category: 'Escenario' },
+      { id: 'stage_city', name: 'Ciudad', subtitle: 'Skyline neón urbano', category: 'Escenario' },
+      { id: 'stage_castle', name: 'Castillo', subtitle: 'Luna y murallas', category: 'Escenario' },
+      { id: 'stage_temple', name: 'Templo', subtitle: 'Pagoda / Columnas', category: 'Escenario' },
+      { id: 'stage_lab', name: 'Laboratorio', subtitle: 'Cápsulas y acero', category: 'Escenario' },
       { id: 'stage_arena', name: 'Arena de combate', subtitle: 'Coliseo arcade', category: 'Combate' },
+      { id: 'tileset_rpg', name: 'Terreno RPG Top-Down', subtitle: 'Tile modular 3×3', category: 'Tileset' },
+      { id: 'tileset_platform', name: 'Plataforma Lateral', subtitle: 'Hierba, tierra y piedra', category: 'Tileset' },
+      { id: 'tileset_metroidvania', name: 'Mazmorra Metroidvania', subtitle: 'Ladrillo oscuro y musgo', category: 'Tileset' },
     ],
     aiCategories: [
       { id: 'forest', label: 'Bosque', promptHint: 'pixel art enchanted twilight forest fighting stage with parallax trees and mossy ground' },
       { id: 'city', label: 'Ciudad', promptHint: 'pixel art retro neon city street rooftop stage at night with skyscrapers' },
-      { id: 'castle', label: 'Castillo', promptHint: 'pixel art gothic stone castle rampart stage under full moon with torches' },
-      { id: 'temple', label: 'Templo', promptHint: 'pixel art ancient martial arts mountain temple stage with stone lantern pillars' },
-      { id: 'lab', label: 'Laboratorio', promptHint: 'pixel art sci-fi biotech laboratory stage with glowing containment tubes and steel floor' },
-      { id: 'desert', label: 'Desierto', promptHint: 'pixel art golden desert canyon and sandstone ruins stage under fiery sunset' },
-      { id: 'beach', label: 'Playa', promptHint: 'pixel art tropical coastal pier beach fighting stage with waves and sunset' },
-      { id: 'mountain', label: 'Montaña', promptHint: 'pixel art misty alpine mountain summit dojo bridge fighting stage' },
-      { id: 'space', label: 'Espacio', promptHint: 'pixel art orbital space station deck stage overlooking planet nebula' },
-      { id: 'combat_arena', label: 'Arena de combate', promptHint: 'pixel art grand tournament fighting arena colosseum with spotlights and cheering crowd' },
+      { id: 'rpg_terrain', label: 'Tileset Terreno', promptHint: 'seamless top-down pixel art RPG grass dirt and stone path tileset' },
+      { id: 'combat_arena', label: 'Arena de combate', promptHint: 'pixel art grand tournament fighting arena colosseum with spotlights' },
+    ],
+    tips: [
+      'Asigna velocidades Parallax por plano (0.1× Cielo hasta 1.35× Primer plano) y pruébalo en vivo desde el visor.',
+      'Activa la vista 3×3 y el revisor de costuras cuando pintes tilesets para garantizar repetición perfecta.',
+    ],
+    quickActions: [
+      { id: 'stage_builder', label: 'Stage Builder' },
+      { id: 'tilesets', label: 'Panel Tilesets' },
+      { id: 'mode_guides', label: 'Guías Stage' },
+      { id: 'suggested_layers', label: '+7 Capas Stage' },
     ],
   },
-  hud_ui: {
-    id: 'hud_ui',
-    label: 'HUD / UI',
-    shortLabel: 'HUD / UI',
-    badge: 'Interfaces',
-    accentColor: '#38bdf8',
-    description: 'Diseño de interfaces, barras de vida, energía, menús, iconos y márgenes seguros de pantalla.',
+  animation: {
+    id: 'animation',
+    label: 'Animation Studio',
+    shortLabel: 'Animation',
+    badge: 'Animación & Escenas',
+    accentColor: DEFAULT_WORK_MODE_COLORS.animation,
+    description:
+      'Línea de tiempo avanzada, Onion Skin, animaciones fluidas, inbetweens, cutscenes, storyboards y secuencias cinematográficas.',
     autoRulers: true,
     autoGuides: true,
-    autoGrid: true,
-    prioritizedTools: ['rectangle', 'line', 'text', 'bucket', 'pencil', 'select'],
-    recommendedPanels: ['workmode', 'layers', 'properties', 'color', 'ai'],
+    autoGrid: false,
+    prioritizedTools: ['pencil', 'eraser', 'select', 'move', 'line', 'text'],
+    recommendedPanels: ['timeline', 'animation', 'keyframes', 'layers', 'workmode'],
     suggestedLayers: [
-      { name: 'Fondo', colorTag: '#475569' },
-      { name: 'Decoraciones', colorTag: '#f59e0b' },
-      { name: 'Indicadores', colorTag: '#22c55e' },
-      { name: 'Texto', layerType: 'text', colorTag: '#f8fafc' },
-      { name: 'Efectos', blendMode: 'screen', colorTag: '#38bdf8' },
-      { name: 'Interactividad', colorTag: '#ec4899' },
+      { name: 'Fondo Escena', colorTag: '#334155' },
+      { name: 'Boceto / Keyframes', colorTag: '#64748b', opacity: 0.6 },
+      { name: 'Animación Principal', colorTag: '#3b82f6' },
+      { name: 'Inbetweens / Detalle', colorTag: '#38bdf8' },
+      { name: 'Iluminación / Atmósfera', blendMode: 'screen', colorTag: '#f59e0b', opacity: 0.7 },
+      { name: 'Bandas / Subtítulos', colorTag: '#0f172a' },
     ],
     templates: [
-      { id: 'hud_healthbar', name: 'Barra de vida', subtitle: 'Arcade biselada', category: 'Indicadores' },
-      { id: 'hud_energy', name: 'Medidor de energía', subtitle: 'EX / Super 3 niveles', category: 'Indicadores' },
-      { id: 'hud_portrait', name: 'Retratos HUD', subtitle: 'Marcos P1 / P2', category: 'Marcos' },
-      { id: 'hud_timer', name: 'Temporizador', subtitle: 'Reloj central 99', category: 'Indicadores' },
-      { id: 'hud_main_menu', name: 'Menú principal', subtitle: 'Título + botones', category: 'Menús' },
-      { id: 'hud_pause_menu', name: 'Menú pausa', subtitle: 'Ventana modal', category: 'Menús' },
-      { id: 'hud_char_select', name: 'Selección personaje', subtitle: 'Grid de roster', category: 'Menús' },
-      { id: 'hud_inventory', name: 'Menú inventario', subtitle: 'Ranuras y equipo', category: 'Menús' },
-      { id: 'hud_rpg', name: 'HUD RPG', subtitle: 'HP/MP/XP + diálogo', category: 'HUD Completo' },
-      { id: 'hud_fighting', name: 'HUD Fighting Game', subtitle: 'Set arcade completo', category: 'HUD Completo' },
+      { id: 'cutscene_splash', name: 'Splash Art Cinemático', subtitle: 'Bandas 2.39:1 + foco', category: 'Cinemática' },
+      { id: 'cutscene_comic', name: 'Viñeta Cómic', subtitle: '3 paneles narrativos', category: 'Storyboard' },
+      { id: 'cutscene_dialogue', name: 'Escena de Diálogo', subtitle: 'Widescreen + caja texto', category: 'Cutscene' },
     ],
     aiCategories: [
-      { id: 'frames', label: 'Marcos', promptHint: 'ornate pixel art UI window frames and portrait borders with metallic bevels' },
-      { id: 'borders', label: 'Bordes', promptHint: 'crisp retro arcade pixel art corner trim and HUD border ornaments' },
-      { id: 'buttons', label: 'Botones', promptHint: 'pixel art interactive game UI buttons normal hover pressed states' },
-      { id: 'panels', label: 'Paneles', promptHint: 'pixel art RPG and sci-fi dialog panels and inventory window containers' },
-      { id: 'interfaces', label: 'Interfaces', promptHint: 'complete fighting game HUD interface layout with health bars timer and super gauge' },
-      { id: 'icons', label: 'Iconos', promptHint: 'pixel art game HUD icons set sword shield potion flame lightning coin' },
+      { id: 'splash_art', label: 'Splash Art', promptHint: 'epic retro anime pixel art cutscene illustration dramatic lighting widescreen' },
+      { id: 'story_panel', label: 'Storyboard / Viñeta', promptHint: 'pixel art story cutscene panel confrontation in rain with dramatic shadows' },
+    ],
+    tips: [
+      'Usa Papel Cebolla (Onion Skin) con tintes anterior/siguiente para espaciar correctamente arcos e inbetweens.',
+      'Aplica las guías de tercios y bandas 2.39:1 para encuadrar cutscenes y storyboards widescreen.',
+    ],
+    quickActions: [
+      { id: 'timeline_play', label: 'Play / Pausa' },
+      { id: 'mode_guides', label: 'Guías Cine' },
+      { id: 'ref_import', label: 'Importar Ref' },
+      { id: 'suggested_layers', label: '+6 Capas Anim' },
     ],
   },
   fx: {
     id: 'fx',
-    label: 'FX',
+    label: 'FX Studio',
     shortLabel: 'FX',
-    badge: 'Efectos',
-    accentColor: '#f97316',
-    description: 'Efectos especiales animados, partículas, resplandores aditivos, simetría y acceso directo a FX Lab.',
+    badge: 'VFX & Partículas',
+    accentColor: DEFAULT_WORK_MODE_COLORS.fx,
+    description:
+      'FX Lab modular, partículas, fluidos, smears, auras, impactos, electricidad, humo y explosiones animadas.',
     autoRulers: false,
     autoGuides: false,
     autoGrid: true,
     prioritizedTools: ['pencil', 'dither', 'line', 'bucket', 'smear', 'eraser'],
-    recommendedPanels: ['workmode', 'layers', 'symmetry', 'dither', 'color'],
+    recommendedPanels: ['ai', 'workmode', 'layers', 'symmetry'],
     suggestedLayers: [
       { name: 'FX · Humo', colorTag: '#64748b', opacity: 0.75 },
-      { name: 'FX · Base', colorTag: '#f97316' },
+      { name: 'FX · Base', colorTag: '#a855f7' },
       { name: 'FX · Brillo', blendMode: 'screen', colorTag: '#facc15', opacity: 0.9 },
-      { name: 'FX · Chispas', blendMode: 'color-dodge', colorTag: '#38bdf8' },
+      { name: 'FX · Chispas / Rayos', blendMode: 'color-dodge', colorTag: '#38bdf8' },
     ],
     templates: [],
     aiCategories: [
       { id: 'fire_burst', label: 'Fuego / Explosión', promptHint: 'arcade pixel art fire explosion burst with glowing core and smoke' },
       { id: 'lightning_arc', label: 'Electricidad / Rayo', promptHint: 'crisp cyan white electric lightning strike pixel art VFX' },
-      { id: 'energy_slash', label: 'Corte / Impacto', promptHint: 'dynamic anime fighting game energy sword slash arc VFX' },
-      { id: 'magic_aura', label: 'Magia / Aura', promptHint: 'mystical pixel art glowing rune aura swirl particles' },
+      { id: 'energy_slash', label: 'Smear / Impacto', promptHint: 'dynamic anime fighting game energy sword slash arc VFX' },
+      { id: 'magic_aura', label: 'Aura / Fluido', promptHint: 'mystical pixel art glowing rune aura swirl particles' },
     ],
-  },
-  tileset: {
-    id: 'tileset',
-    label: 'Tileset',
-    shortLabel: 'Tileset',
-    badge: 'Modular',
-    accentColor: '#a855f7',
-    description: 'Creación de terrenos, plataformas y bloques repetibles con vista 3×3, autotiling y revisión de costuras.',
-    autoRulers: true,
-    autoGuides: false,
-    autoGrid: true,
-    prioritizedTools: ['pencil', 'bucket', 'dither', 'select', 'rectangle', 'eraser'],
-    recommendedPanels: ['workmode', 'layers', 'color', 'dither'],
-    suggestedLayers: [
-      { name: 'Base Terreno', colorTag: '#78716c' },
-      { name: 'Bordes y Relieve', colorTag: '#22c55e' },
-      { name: 'Textura / Grietas', colorTag: '#a855f7' },
-      { name: 'Vegetación / Detalles', colorTag: '#84cc16' },
+    tips: [
+      'Combina capas con fusión Screen o Color Dodge sobre fondos oscuros para lograr auras, rayos e impactos luminosos.',
+      'Abre FX Lab para iterar partículas, humo y explosiones con parámetros editables frame a frame.',
     ],
-    templates: [
-      { id: 'tileset_rpg', name: 'Terreno RPG Top-Down', subtitle: 'Césped y camino modular', category: 'RPG' },
-      { id: 'tileset_platform', name: 'Plataforma Lateral', subtitle: 'Hierba, tierra y piedra', category: 'Plataforma' },
-      { id: 'tileset_metroidvania', name: 'Mazmorra Metroidvania', subtitle: 'Ladrillo oscuro y musgo', category: 'Metroidvania' },
-    ],
-    aiCategories: [
-      { id: 'rpg_terrain', label: 'Terreno RPG', promptHint: 'seamless top-down pixel art RPG grass dirt and stone path tileset' },
-      { id: 'platformer', label: 'Plataformas', promptHint: 'seamless side-view pixel art platformer grass brick and rock tiles' },
-      { id: 'dungeon', label: 'Mazmorra / Metroidvania', promptHint: 'seamless gothic metroidvania stone dungeon bricks moss and metal grates' },
-    ],
-  },
-  portrait: {
-    id: 'portrait',
-    label: 'Portrait',
-    shortLabel: 'Portrait',
-    badge: 'Retratos',
-    accentColor: '#ec4899',
-    description: 'Retratos, expresiones faciales y diálogos con simetría facial, referencias y capas de sombreado.',
-    autoRulers: true,
-    autoGuides: true,
-    autoGrid: false,
-    prioritizedTools: ['pencil', 'shading', 'eyedropper', 'dither', 'eraser', 'line'],
-    recommendedPanels: ['workmode', 'layers', 'color', 'symmetry', 'references'],
-    suggestedLayers: [
-      { name: 'Fondo Retrato', colorTag: '#475569' },
-      { name: 'Boceto Facial', colorTag: '#94a3b8', opacity: 0.55 },
-      { name: 'Piel y Base', colorTag: '#fb923c' },
-      { name: 'Ojos y Expresión', colorTag: '#ec4899' },
-      { name: 'Cabello', colorTag: '#6366f1' },
-      { name: 'Ropa / Cuello', colorTag: '#3b82f6' },
-      { name: 'Sombras y Rubor', blendMode: 'multiply', colorTag: '#a855f7', opacity: 0.65 },
-      { name: 'Luz de Borde (Rim)', blendMode: 'screen', colorTag: '#fde047', opacity: 0.85 },
-    ],
-    templates: [
-      { id: 'portrait_vn', name: 'Visual Novel Bust', subtitle: 'Marco de diálogo clásico', category: 'Visual Novel' },
-      { id: 'portrait_fg', name: 'Fighting Cut-In', subtitle: 'Diagonal de Super Move', category: 'Fighting' },
-      { id: 'portrait_rpg', name: 'Medallón RPG', subtitle: 'Retrato cuadrado con bisel', category: 'RPG' },
-    ],
-    aiCategories: [
-      { id: 'hero_portrait', label: 'Expresión Neutra', promptHint: 'anime pixel art character close-up portrait expressive eyes clean cel shading' },
-      { id: 'battle_cutin', label: 'Grito / Super Move', promptHint: 'dramatic fighting game super move portrait cut-in intense lighting' },
-    ],
-  },
-  cutscene: {
-    id: 'cutscene',
-    label: 'Cutscene',
-    shortLabel: 'Cutscene',
-    badge: 'Cinemática',
-    accentColor: '#eab308',
-    description: 'Ilustraciones narrativas, splash arts, viñetas y diálogos con guías de tercios y bandas cinemáticas.',
-    autoRulers: true,
-    autoGuides: true,
-    autoGrid: false,
-    prioritizedTools: ['pencil', 'line', 'rectangle', 'text', 'bucket', 'dither'],
-    recommendedPanels: ['workmode', 'layers', 'color', 'references', 'properties'],
-    suggestedLayers: [
-      { name: 'Fondo Escena', colorTag: '#334155' },
-      { name: 'Iluminación / Atmósfera', blendMode: 'screen', colorTag: '#f59e0b', opacity: 0.7 },
-      { name: 'Personajes', colorTag: '#3b82f6' },
-      { name: 'Efectos Narrativos', blendMode: 'screen', colorTag: '#22d3ee' },
-      { name: 'Bandas / Viñetas', colorTag: '#0f172a' },
-      { name: 'Texto y Bocadillos', layerType: 'text', colorTag: '#f8fafc' },
-    ],
-    templates: [
-      { id: 'cutscene_splash', name: 'Splash Art Cinemático', subtitle: 'Bandas 2.39:1 + foco', category: 'Splash Art' },
-      { id: 'cutscene_comic', name: 'Viñeta Cómic', subtitle: '3 paneles narrativos', category: 'Cómic' },
-      { id: 'cutscene_dialogue', name: 'Escena de Diálogo', subtitle: 'Widescreen + caja texto', category: 'Diálogo' },
-    ],
-    aiCategories: [
-      { id: 'splash_art', label: 'Splash Art', promptHint: 'epic retro anime pixel art cutscene illustration dramatic lighting widescreen' },
-      { id: 'story_panel', label: 'Viñeta Narrativa', promptHint: 'pixel art story cutscene panel confrontation in rain with dramatic shadows' },
+    quickActions: [
+      { id: 'fx_generator', label: 'Generador FX' },
+      { id: 'fx_lab', label: 'FX Lab' },
+      { id: 'suggested_layers', label: '+4 Capas FX' },
+      { id: 'export_mode', label: 'Exportar FX' },
     ],
   },
   custom: {
@@ -320,31 +441,44 @@ export const WORK_MODES_REGISTRY: Record<ProjectWorkMode, WorkModeDefinition> = 
     label: 'Personalizado',
     shortLabel: 'Custom',
     badge: 'Libre',
-    accentColor: '#94a3b8',
-    description: 'Espacio de trabajo libre: mantiene exactamente tu distribución de paneles y guías personalizadas.',
+    accentColor: DEFAULT_WORK_MODE_COLORS.custom,
+    description:
+      'Combina libremente cualquier conjunto de paneles, herramientas y plantillas manteniendo tu flujo y color configurable.',
     autoRulers: false,
     autoGuides: false,
     autoGrid: true,
     prioritizedTools: ['pencil', 'eraser', 'bucket', 'line', 'select', 'move'],
-    recommendedPanels: ['layers', 'color', 'workmode'],
+    recommendedPanels: ['layers', 'properties', 'workmode'],
     suggestedLayers: [
       { name: 'Fondo', colorTag: '#475569' },
       { name: 'Capa Principal', colorTag: '#f59e0b' },
       { name: 'Detalles', colorTag: '#38bdf8' },
     ],
-    templates: [],
+    templates: [
+      { id: 'hud_healthbar', name: 'Barra de vida', subtitle: 'Arcade biselada', category: 'HUD' },
+      { id: 'hud_energy', name: 'Medidor de energía', subtitle: 'EX / Super 3 niveles', category: 'HUD' },
+      { id: 'hud_main_menu', name: 'Menú principal', subtitle: 'Título + botones', category: 'UI' },
+      { id: 'hud_char_select', name: 'Selección personaje', subtitle: 'Grid de roster', category: 'UI' },
+    ],
     aiCategories: [],
+    tips: [
+      'En modo Personalizado puedes abrir y combinar libremente paneles de Fighting, Stage, HUD, Animación o FX.',
+      'Personaliza el color de este modo en Interfaz → Modos de Proyecto.',
+    ],
+    quickActions: [
+      { id: 'hud_studio', label: 'HUD & Estilos' },
+      { id: 'stage_builder', label: 'Stage Builder' },
+      { id: 'fighting_studio', label: 'Fighting Studio' },
+      { id: 'fx_lab', label: 'FX Lab' },
+    ],
   },
 };
 
 export const WORK_MODE_ORDER: ProjectWorkMode[] = [
   'fighter',
   'stage',
-  'hud_ui',
+  'animation',
   'fx',
-  'tileset',
-  'portrait',
-  'cutscene',
   'custom',
 ];
 
@@ -355,6 +489,14 @@ export function generateModeGuides(
   stageCfg: StageParallaxConfig = DEFAULT_STAGE_PARALLAX_CONFIG
 ): CanvasGuide[] {
   const ts = Date.now().toString(36);
+  if (mode === 'fighter') {
+    return [
+      { id: `mode-fg-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Eje central / Facial', color: '#ef4444', preset: 'character' },
+      { id: `mode-fg-eyes-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.28), label: 'Cabeza / Ojos', color: '#38bdf8', preset: 'character' },
+      { id: `mode-fg-floor-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.88), label: 'Suelo personaje', color: '#10b981', preset: 'character' },
+    ];
+  }
+
   if (mode === 'stage') {
     return [
       {
@@ -400,44 +542,31 @@ export function generateModeGuides(
     ];
   }
 
-  if (mode === 'hud_ui') {
-    const mx = Math.max(2, Math.round(width * 0.06));
-    const my = Math.max(2, Math.round(height * 0.06));
+  if (mode === 'animation') {
     return [
-      { id: `mode-hud-t-${ts}`, orientation: 'horizontal', position: my, label: 'Margen seguro sup.', color: '#38bdf8', preset: 'hud' },
-      { id: `mode-hud-b-${ts}`, orientation: 'horizontal', position: height - my, label: 'Margen seguro inf.', color: '#38bdf8', preset: 'hud' },
-      { id: `mode-hud-hudtop-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.22), label: 'Zona HUD superior', color: '#22d3ee', preset: 'hud' },
-      { id: `mode-hud-l-${ts}`, orientation: 'vertical', position: mx, label: 'Margen izq.', color: '#38bdf8', preset: 'hud' },
-      { id: `mode-hud-r-${ts}`, orientation: 'vertical', position: width - mx, label: 'Margen der.', color: '#38bdf8', preset: 'hud' },
-      { id: `mode-hud-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Centro HUD', color: '#facc15', preset: 'hud' },
+      { id: `mode-anim-t1-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.14), label: 'Banda cine sup.', color: '#3b82f6', preset: 'hud' },
+      { id: `mode-anim-t2-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.86), label: 'Banda cine inf.', color: '#3b82f6', preset: 'hud' },
+      { id: `mode-anim-3a-${ts}`, orientation: 'vertical', position: Math.round(width / 3), label: 'Regla tercios 1/3', color: '#38bdf8', preset: 'stage' },
+      { id: `mode-anim-3b-${ts}`, orientation: 'vertical', position: Math.round((width * 2) / 3), label: 'Regla tercios 2/3', color: '#38bdf8', preset: 'stage' },
     ];
   }
 
-  if (mode === 'portrait') {
+  if (mode === 'fx') {
     return [
-      { id: `mode-port-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Eje facial', color: '#ec4899', preset: 'character' },
-      { id: `mode-port-eyes-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.38), label: 'Línea de ojos', color: '#38bdf8', preset: 'character' },
-      { id: `mode-port-chin-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.68), label: 'Mentón / Hombros', color: '#f59e0b', preset: 'character' },
+      { id: `mode-fx-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Centro FX X', color: '#a855f7', preset: 'stage' },
+      { id: `mode-fx-cy-${ts}`, orientation: 'horizontal', position: Math.round(height / 2), label: 'Centro FX Y', color: '#a855f7', preset: 'stage' },
     ];
   }
 
-  if (mode === 'cutscene') {
-    return [
-      { id: `mode-cut-t1-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.14), label: 'Banda cine sup.', color: '#eab308', preset: 'hud' },
-      { id: `mode-cut-t2-${ts}`, orientation: 'horizontal', position: Math.round(height * 0.86), label: 'Banda cine inf.', color: '#eab308', preset: 'hud' },
-      { id: `mode-cut-3a-${ts}`, orientation: 'vertical', position: Math.round(width / 3), label: 'Regla tercios 1/3', color: '#38bdf8', preset: 'stage' },
-      { id: `mode-cut-3b-${ts}`, orientation: 'vertical', position: Math.round((width * 2) / 3), label: 'Regla tercios 2/3', color: '#38bdf8', preset: 'stage' },
-    ];
-  }
-
-  if (mode === 'tileset') {
-    return [
-      { id: `mode-tile-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Mitad X', color: '#a855f7', preset: 'stage' },
-      { id: `mode-tile-cy-${ts}`, orientation: 'horizontal', position: Math.round(height / 2), label: 'Mitad Y', color: '#a855f7', preset: 'stage' },
-    ];
-  }
-
-  return [];
+  const mx = Math.max(2, Math.round(width * 0.06));
+  const my = Math.max(2, Math.round(height * 0.06));
+  return [
+    { id: `mode-cust-t-${ts}`, orientation: 'horizontal', position: my, label: 'Margen sup.', color: '#f59e0b', preset: 'hud' },
+    { id: `mode-cust-b-${ts}`, orientation: 'horizontal', position: height - my, label: 'Margen inf.', color: '#f59e0b', preset: 'hud' },
+    { id: `mode-cust-l-${ts}`, orientation: 'vertical', position: mx, label: 'Margen izq.', color: '#f59e0b', preset: 'hud' },
+    { id: `mode-cust-r-${ts}`, orientation: 'vertical', position: width - mx, label: 'Margen der.', color: '#f59e0b', preset: 'hud' },
+    { id: `mode-cust-cx-${ts}`, orientation: 'vertical', position: Math.round(width / 2), label: 'Centro X', color: '#38bdf8', preset: 'hud' },
+  ];
 }
 
 // =========================================================

@@ -8,13 +8,22 @@ export async function exportPngSequenceZip(
   height: number,
   scale: number,
   baseFilename: string,
-  layerGroups: LayerGroup[] = []
+  layerGroups: LayerGroup[] = [],
+  excludeReferences: boolean = true
 ): Promise<Blob> {
   const zip = new JSZip();
   const folder = zip.folder(baseFilename) || zip;
 
   frames.forEach((frame, index) => {
-    const canvas = frameToCanvas(frame, width, height, scale, true, layerGroups);
+    const canvas = frameToCanvas(
+      frame,
+      width,
+      height,
+      scale,
+      true,
+      layerGroups,
+      excludeReferences
+    );
     const dataUrl = canvas.toDataURL('image/png');
     const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
 
@@ -32,5 +41,5 @@ export function downloadBlob(blob: Blob, filename: string) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

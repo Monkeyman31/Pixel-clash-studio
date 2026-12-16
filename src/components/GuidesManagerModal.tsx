@@ -96,7 +96,7 @@ export const GuidesManagerModal: React.FC<GuidesManagerModalProps> = ({
   const [guideGroupId, setGuideGroupId] = useState<string>(guidesConfig.activeGroupId || 'grp-stage');
   const [guideThickness, setGuideThickness] = useState<number>(guidesConfig.defaultGuideThickness || 1);
   const [guideOpacity, setGuideOpacity] = useState<number>(guidesConfig.defaultGuideOpacity || 0.8);
-  const [replaceOnPreset, setReplaceOnPreset] = useState<boolean>(false);
+  const [replaceOnPreset, setReplaceOnPreset] = useState<boolean>(true);
 
   // Saved perspective configs
   const [savedConfigs, setSavedConfigs] = useState<SavedPerspectiveConfiguration[]>(() =>
@@ -283,7 +283,7 @@ export const GuidesManagerModal: React.FC<GuidesManagerModalProps> = ({
     a.href = url;
     a.download = `${exportObj.name.replace(/\s+/g, '_')}.perspective.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     notify(`Exportado "${a.download}".`);
   };
 

@@ -340,15 +340,18 @@ export function canvasToPixelGrid(
   width: number,
   height: number
 ): (string | null)[][] {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
   let imgData: ImageData;
   if (canvas instanceof ImageData) {
     imgData = canvas;
   } else {
+    if (canvas.width <= 0 || canvas.height <= 0) return createEmptyGrid(safeW, safeH);
     const ctx = canvas.getContext('2d');
-    if (!ctx) return createEmptyGrid(width, height);
-    imgData = ctx.getImageData(0, 0, width, height);
+    if (!ctx) return createEmptyGrid(safeW, safeH);
+    imgData = ctx.getImageData(0, 0, Math.min(safeW, canvas.width), Math.min(safeH, canvas.height));
   }
-  return rgbaBufferToPixelGrid(imgData.data, width, height).grid;
+  return rgbaBufferToPixelGrid(imgData.data, imgData.width, imgData.height).grid;
 }
 
 export function rgbaToDataUrl(rgba: DecodedRgbaImage, maxPreviewDim?: number): string {

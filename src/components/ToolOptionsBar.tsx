@@ -228,6 +228,10 @@ export interface ToolOptionsBarProps {
   onResetCanvasEdit?: () => void;
   onCancelCanvasEdit?: () => void;
   onFitCanvasEditToContent?: () => void;
+  animationSafetyMarginPct?: number;
+  onChangeAnimationSafetyMarginPct?: (pct: number) => void;
+  autoExpandCanvasOnOverflow?: boolean;
+  onToggleAutoExpandCanvasOnOverflow?: (enabled: boolean) => void;
   // Tiles Tool & Tileset Collection
   tileToolConfig?: TileToolConfig;
   onChangeTileToolConfig?: (next: TileToolConfig) => void;
@@ -594,6 +598,10 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
   onResetCanvasEdit,
   onCancelCanvasEdit,
   onFitCanvasEditToContent,
+  animationSafetyMarginPct = 20,
+  onChangeAnimationSafetyMarginPct,
+  autoExpandCanvasOnOverflow = true,
+  onToggleAutoExpandCanvasOnOverflow,
   tileToolConfig,
   onChangeTileToolConfig,
   tilesets,
@@ -2665,10 +2673,47 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
               {onFitCanvasEditToContent && (
                 <ActionBtn
                   onClick={onFitCanvasEditToContent}
-                  label={hasOffCanvasContent ? 'Recuperar Todo' : 'Ajustar Contenido'}
-                  keywords="ajustar contenido auto expandir recuperar"
+                  label={hasOffCanvasContent ? 'Recuperar Todo' : 'Ajustar Animación'}
+                  keywords="ajustar contenido animacion bounding box margen auto expandir recuperar"
                   icon={Maximize2}
-                  title="Ajusta automáticamente los límites para abarcar todo el contenido (incluyendo píxeles fuera del lienzo)"
+                  title={`Ajusta automáticamente el lienzo al Bounding Box de toda la animación (+${animationSafetyMarginPct}% margen de seguridad)`}
+                />
+              )}
+
+              {onChangeAnimationSafetyMarginPct && (
+                <div className="flex items-center gap-0.5 ml-0.5" title="Margen de seguridad sobre el Bounding Box de animación">
+                  <span className="text-[9px] opacity-70 mr-0.5 whitespace-nowrap">Margen</span>
+                  {[10, 20, 30].map((pct) => {
+                    const active = animationSafetyMarginPct === pct;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => onChangeAnimationSafetyMarginPct(pct)}
+                        className="h-6 px-1.5 rounded border text-[9px] font-mono font-bold transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: active ? 'var(--studio-accent)' : 'var(--studio-bg-elevated)',
+                          color: active ? 'var(--studio-accent-text)' : 'var(--studio-text-muted)',
+                          borderColor: active ? 'var(--studio-accent)' : 'var(--studio-border)',
+                        }}
+                        title={`Usar ${pct}% de margen de seguridad alrededor de la animación`}
+                      >
+                        {pct}%
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {onToggleAutoExpandCanvasOnOverflow && (
+                <ToggleBtn
+                  active={autoExpandCanvasOnOverflow}
+                  onClick={() => onToggleAutoExpandCanvasOnOverflow(!autoExpandCanvasOnOverflow)}
+                  label="Auto-Expandir"
+                  keywords="auto expandir animacion desbordamiento automatico"
+                  icon={Expand}
+                  tone="emerald"
+                  title="Expande el lienzo automáticamente cuando cualquier animación o fotograma supera los límites"
                 />
               )}
             </div>
@@ -2923,6 +2968,7 @@ export const ToolOptionsBar: React.FC<ToolOptionsBarProps> = ({
             }
             options={[
               { value: 'single', label: 'Trazo / Celda' },
+              { value: 'multi', label: 'Múltiples Tiles' },
               { value: 'area', label: 'Pintar Área' },
               { value: 'repeat', label: 'Repetición' },
               { value: 'smart_fill', label: 'Relleno Inteligente' },

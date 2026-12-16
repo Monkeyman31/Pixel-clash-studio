@@ -35,19 +35,22 @@ export function generateMovementSpriteSheet(
   frameHeight: number,
   options: SpriteSheetOptions = {}
 ): SpriteSheetResult {
+  const safeFrameW = Math.max(1, Math.round(frameWidth));
+  const safeFrameH = Math.max(1, Math.round(frameHeight));
+  const safeScale = Math.max(1, options.scale ?? 2);
   const {
-    scale = 2,
     includeLabels = true,
     includeGuides = true,
     includeHitboxes = false,
     backgroundColor = 'transparent',
-    padding = 6 * scale,
-    labelHeight = 22 * scale,
-    groundY = Math.round(frameHeight * 0.88),
-    globalPivot = { x: Math.round(frameWidth / 2), y: Math.round(frameHeight * 0.88) },
+    padding = 6 * safeScale,
+    labelHeight = 22 * safeScale,
+    groundY = Math.round(safeFrameH * 0.88),
+    globalPivot = { x: Math.round(safeFrameW / 2), y: Math.round(safeFrameH * 0.88) },
     templateOnly = false,
     blankFramesPerGroup = 4,
   } = options;
+  const scale = safeScale;
 
   // Filter groups or create default if empty
   const activeGroups: LayerGroup[] = groups.length > 0
@@ -58,8 +61,8 @@ export function generateMovementSpriteSheet(
         { id: 'group-attack', name: 'Light Punch', color: '#ef4444', category: 'Normal', frameIndices: [8, 9, 10] },
       ];
 
-  const scaledFrameW = frameWidth * scale;
-  const scaledFrameH = frameHeight * scale;
+  const scaledFrameW = safeFrameW * scale;
+  const scaledFrameH = safeFrameH * scale;
 
   // Calculate layout dimensions
   // Priority is HEIGHT: each movement occupies a stacked horizontal row!
@@ -257,7 +260,7 @@ export function downloadCanvasAsPng(canvas: HTMLCanvasElement, filename: string)
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, 'image/png');
 }
 
@@ -271,5 +274,5 @@ export function downloadJsonFile(data: any, filename: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

@@ -6,6 +6,7 @@ import {
   FxLabModule,
   FxLabModuleType,
   FxLibraryPreset,
+  FxLibraryPrimaryCategory,
   FxMaterialPresetId,
   FxMaterialProfile,
   FxOriginTag,
@@ -428,38 +429,46 @@ export function synthesizeEnhancedLabFrames(
       const cx = w * (0.5 + mod.offsetX / 100);
       const cy = h * (0.5 + mod.offsetY / 100);
       const radius = Math.max(3, minDim * 0.34 * (mod.scale / 100));
+      const ampMul = (mod.amplitude ?? 100) / 100;
+      const widthMul = (mod.widthPct ?? 100) / 100;
+      const dispFactor = (mod.dispersion ?? mod.chaos) / 100;
+      const shapeMode = mod.shapeVariant || 'auto';
       const speed = mod.speed / 100;
       const density = mod.density / 100;
       const intensity = mod.intensity / 100;
-      const chaos = mod.chaos / 100;
+      const chaos = Math.max(mod.chaos / 100, dispFactor * 0.85);
       const angleRad = (mod.angleDeg * Math.PI) / 180;
       const rng = mulberry32(mod.seed + f * 3571);
 
       if (mod.type === 'glow') {
-        const pulse = 0.84 + 0.22 * Math.sin(phase * Math.PI * 2 * speed);
-        const r = radius * pulse;
+        const pulse = (0.84 + 0.22 * Math.sin(phase * Math.PI * 2 * speed)) * (0.8 + ampMul * 0.2);
+        const rxGlow = Math.max(2, radius * pulse * widthMul);
+        const ryGlow = Math.max(2, radius * pulse * (shapeMode === 'ring' ? 0.85 : ampMul));
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
-            const d = Math.hypot(x - cx, y - cy) / Math.max(1, r);
+            const d = Math.hypot((x - cx) / Math.max(1, rxGlow), (y - cy) / Math.max(1, ryGlow));
             const n = (smoothNoise(x * 0.16, y * 0.16 + phase * 3 * speed, mod.seed) - 0.5) * chaos * 0.65;
-            const v = (1 - d + n) * (0.65 + intensity * 0.5);
+            const ringShell = shapeMode === 'ring' ? 1 - Math.abs(d - 0.72) * 3.1 : 1 - d;
+            const v = (ringShell + n) * (0.65 + intensity * 0.5);
             if (v > 0.72) grid[y][x] = mod.colorCore;
             else if (v > 0.45) grid[y][x] = mod.colorMid;
             else if (v > 0.24 && ((x + y) & 1) === 0) grid[y][x] = mod.colorEdge;
           }
         }
       } else if (mod.type === 'fire_core') {
-        const burstEnv = 0.65 + 0.48 * Math.sin(phase * Math.PI);
-        const r = radius * burstEnv;
+        const burstEnv = (0.65 + 0.48 * Math.sin(phase * Math.PI)) * ampMul;
+        const rxCore = Math.max(2, radius * burstEnv * widthMul);
+        const ryCore = Math.max(2, radius * burstEnv);
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
-            const dx = x - cx;
-            const dy = y - cy;
-            const along = dx * Math.cos(angleRad) + dy * Math.sin(angleRad);
+            const dx = (x - cx) / Math.max(1, rxCore);
+            const dy = (y - cy) / Math.max(1, ryCore);
+            const along = (x - cx) * Math.cos(angleRad) + (y - cy) * Math.sin(angleRad);
             const dist = Math.hypot(dx, dy);
             const n = smoothNoise(x * 0.18 - Math.cos(angleRad) * phase * 4 * speed, y * 0.18 - Math.sin(angleRad) * phase * 4 * speed, mod.seed);
-            const tongue = along > 0 ? (along / Math.max(2, r)) * 0.35 : 0;
-            const v = (1 - dist / Math.max(2, r * (1 + tongue)) + (n - 0.45) * (0.45 + chaos * 0.85)) * (0.68 + intensity * 0.45);
+            const tongue = along > 0 ? (along / Math.max(2, radius * burstEnv)) * (0.35 * ampMul) : 0;
+            const spikeBoost = shapeMode === 'sharp' ? Math.abs(Math.sin(Math.atan2(dy, dx) * 5)) * 0.25 : 0;
+            const v = (1 - dist / Math.max(0.4, 1 + tongue + spikeBoost) + (n - 0.45) * (0.45 + chaos * 0.85)) * (0.68 + intensity * 0.45);
             if (v > 0.76) grid[y][x] = mod.colorCore;
             else if (v > 0.5) grid[y][x] = mod.colorMid;
             else if (v > 0.26) grid[y][x] = mod.colorEdge;
@@ -469,11 +478,11 @@ export function synthesizeEnhancedLabFrames(
         const puffs = Math.max(4, Math.round(5 + density * 10));
         for (let i = 0; i < puffs; i++) {
           const life = ((i / puffs) + phase * speed) % 1;
-          const spread = angleRad + (hash2d(i, 11, mod.seed) - 0.5) * (1.1 + chaos * 1.5);
-          const dist = life * radius * 1.15;
+          const spread = angleRad + (hash2d(i, 11, mod.seed) - 0.5) * (1.1 + dispFactor * 1.8) * widthMul;
+          const dist = life * radius * 1.15 * ampMul;
           const px = cx + Math.cos(spread) * dist;
           const py = cy + Math.sin(spread) * dist;
-          const pr = Math.max(1.5, radius * (0.2 + (1 - life * 0.6) * 0.3));
+          const pr = Math.max(1.5, radius * (0.2 + (1 - life * 0.6) * 0.3) * Math.max(0.6, widthMul * 0.9));
           for (let dy = -Math.ceil(pr); dy <= Math.ceil(pr); dy++) {
             for (let dx = -Math.ceil(pr); dx <= Math.ceil(pr); dx++) {
               const nd = Math.hypot(dx, dy) / pr;
@@ -491,9 +500,9 @@ export function synthesizeEnhancedLabFrames(
         for (let i = 0; i < total; i++) {
           const life = ((i / total) + phase * speed) % 1;
           const a = hash2d(i, 3, mod.seed) * Math.PI * 2;
-          const r = (0.15 + life * 1.12) * radius;
+          const r = (0.15 + life * (0.9 + dispFactor * 0.65)) * radius * ampMul;
           const drift = Math.sin(life * 6 + i) * chaos * radius * 0.24;
-          const px = cx + Math.cos(a) * r + Math.cos(angleRad) * drift;
+          const px = cx + Math.cos(a) * r * widthMul + Math.cos(angleRad) * drift;
           const py = cy + Math.sin(a) * r + Math.sin(angleRad) * drift;
           const col = life < 0.35 ? mod.colorCore : life < 0.7 ? mod.colorMid : mod.colorEdge;
           plotPx(grid, px, py, col);
@@ -505,9 +514,9 @@ export function synthesizeEnhancedLabFrames(
         const chunkCount = Math.max(4, Math.round(5 + density * 11));
         for (let i = 0; i < chunkCount; i++) {
           const life = ((i / chunkCount) * 0.35 + phase * speed) % 1;
-          const a = angleRad + (hash2d(i, 19, mod.seed) - 0.5) * (1.8 + chaos * 1.8);
-          const v0 = radius * (0.85 + hash2d(i, 23, mod.seed) * 0.85);
-          const fx = cx + Math.cos(a) * v0 * life;
+          const a = angleRad + (hash2d(i, 19, mod.seed) - 0.5) * (1.8 + dispFactor * 2.2);
+          const v0 = radius * (0.85 + hash2d(i, 23, mod.seed) * 0.85) * ampMul;
+          const fx = cx + Math.cos(a) * v0 * life * widthMul;
           const fy = cy + Math.sin(a) * v0 * life + life * life * radius * 0.85;
           const sz = Math.max(1.2, (1.2 + hash2d(i, 29, mod.seed) * 2.4) * (mod.scale / 100));
           drawDisk(grid, fx, fy, sz, mod.colorMid);
@@ -519,11 +528,11 @@ export function synthesizeEnhancedLabFrames(
         const total = Math.max(4, Math.round(6 + density * 22));
         for (let i = 0; i < total; i++) {
           const life = ((i / total) + phase * speed * 1.2) % 1;
-          const a = angleRad + (hash2d(i, 7, mod.seed) - 0.5) * (1.3 + chaos * 2.2);
-          const dist = (0.15 + life * 1.25) * radius;
-          const sx = cx + Math.cos(a) * dist;
+          const a = angleRad + (hash2d(i, 7, mod.seed) - 0.5) * (1.3 + dispFactor * 2.4);
+          const dist = (0.15 + life * 1.25) * radius * ampMul;
+          const sx = cx + Math.cos(a) * dist * widthMul;
           const sy = cy + Math.sin(a) * dist;
-          const tail = 1.5 + intensity * 3.5;
+          const tail = (1.5 + intensity * 3.5) * Math.max(0.7, ampMul);
           drawLinePx(grid, sx, sy, sx - Math.cos(a) * tail, sy - Math.sin(a) * tail, life < 0.45 ? mod.colorCore : mod.colorMid, 1);
           plotPx(grid, sx - Math.cos(a) * (tail + 1), sy - Math.sin(a) * (tail + 1), mod.colorEdge);
         }
@@ -532,11 +541,11 @@ export function synthesizeEnhancedLabFrames(
         for (let b = 0; b < bolts; b++) {
           let bx = cx;
           let by = cy;
-          const baseA = angleRad + (b - (bolts - 1) / 2) * (0.45 + chaos * 0.4);
-          const segs = 6;
-          const step = (radius * 1.35) / segs;
+          const baseA = angleRad + (b - (bolts - 1) / 2) * (0.45 + dispFactor * 0.5);
+          const segs = shapeMode === 'sharp' ? 8 : 6;
+          const step = (radius * 1.35 * ampMul) / segs;
           for (let s = 0; s < segs; s++) {
-            const nx = bx + Math.cos(baseA + (rng() - 0.5) * (0.9 + chaos)) * step;
+            const nx = bx + Math.cos(baseA + (rng() - 0.5) * (0.9 + chaos)) * step * widthMul;
             const ny = by + Math.sin(baseA + (rng() - 0.5) * (0.9 + chaos)) * step;
             drawLinePx(grid, bx, by, nx, ny, mod.colorEdge, 2);
             drawLinePx(grid, bx, by, nx, ny, s < 3 ? mod.colorCore : mod.colorMid, 1);
@@ -548,18 +557,18 @@ export function synthesizeEnhancedLabFrames(
         const rings = Math.max(1, Math.round(1 + density * 2.5));
         for (let rIdx = 0; rIdx < rings; rIdx++) {
           const prog = ((rIdx / rings) + phase * speed) % 1;
-          const ringR = Math.max(2, prog * radius * 1.25);
+          const ringRx = Math.max(2, prog * radius * 1.25 * widthMul);
+          const ringRy = Math.max(2, prog * radius * 1.25 * ampMul * (shapeMode === 'ring' ? 1 : 0.42));
           const thickness = Math.max(1, (1 - prog * 0.6) * (1.2 + intensity * 1.8));
-          const steps = Math.max(24, Math.ceil(ringR * 7));
+          const steps = Math.max(24, Math.ceil(Math.max(ringRx, ringRy) * 7));
           for (let s = 0; s < steps; s++) {
             const a = (s / steps) * Math.PI * 2;
             const wobble = Math.sin(a * 4 + phase * 6) * chaos * 2.2;
-            const rr = ringR + wobble;
-            const px = cx + Math.cos(a) * rr;
-            const py = cy + Math.sin(a) * rr;
+            const px = cx + Math.cos(a) * (ringRx + wobble);
+            const py = cy + Math.sin(a) * (ringRy + wobble * 0.45);
             plotPx(grid, px, py, prog < 0.35 ? mod.colorCore : prog < 0.72 ? mod.colorMid : mod.colorEdge);
             if (thickness > 1.6) {
-              plotPx(grid, cx + Math.cos(a) * (rr - 1), cy + Math.sin(a) * (rr - 1), mod.colorMid);
+              plotPx(grid, cx + Math.cos(a) * (ringRx + wobble - 1), cy + Math.sin(a) * (ringRy + wobble * 0.45 - 1), mod.colorMid);
             }
           }
         }
@@ -567,9 +576,9 @@ export function synthesizeEnhancedLabFrames(
         const smearFrames = synthesizeSmearFrames(
           {
             enabled: true,
-            mode: 'curved',
-            thickness: Math.max(2, Math.round(3 + intensity * 5)),
-            length: Math.min(100, Math.round(mod.scale * 0.75)),
+            mode: shapeMode === 'ring' ? 'radial' : 'curved',
+            thickness: Math.max(2, Math.round((3 + intensity * 5) * widthMul)),
+            length: Math.min(100, Math.round(mod.scale * 0.75 * ampMul)),
             directionDeg: mod.angleDeg,
             curvature: Math.round(35 + chaos * 45),
             intensity: mod.intensity,
@@ -594,9 +603,9 @@ export function synthesizeEnhancedLabFrames(
         const blobCount = Math.max(8, Math.round(10 + density * 18));
         for (let i = 0; i < blobCount; i++) {
           const life = ((i / blobCount) + phase * speed) % 1;
-          const a = angleRad + (hash2d(i, 41, mod.seed) - 0.5) * (1.2 + chaos * 1.4);
-          const dist = (0.1 + life * 0.95) * radius;
-          const fx = cx + Math.cos(a) * dist;
+          const a = angleRad + (hash2d(i, 41, mod.seed) - 0.5) * (1.2 + dispFactor * 1.6);
+          const dist = (0.1 + life * 0.95) * radius * ampMul;
+          const fx = cx + Math.cos(a) * dist * widthMul;
           const fy = cy + Math.sin(a) * dist + life * life * radius * 0.65;
           const br = Math.max(1.5, radius * (0.12 + (1 - life) * 0.16));
           drawDisk(grid, fx, fy, br, mod.colorEdge);
@@ -604,14 +613,19 @@ export function synthesizeEnhancedLabFrames(
           if (i % 2 === 0) plotPx(grid, fx - br * 0.35, fy - br * 0.45, mod.colorCore);
         }
       } else if (mod.type === 'aura_shell') {
-        const halfH = Math.max(5, h * 0.42 * (mod.scale / 100));
-        const baseW = Math.max(4, w * 0.3 * (mod.scale / 100));
+        const halfH = Math.max(5, h * 0.4 * (mod.scale / 100) * ampMul);
+        const baseW = Math.max(4, w * 0.3 * (mod.scale / 100) * widthMul);
         for (let y = 0; y < h; y++) {
           const ny = (y - (cy + halfH * 0.65)) / Math.max(4, halfH * 1.65); // -1 (top) .. 0 (bottom)
           if (ny < -1.05 || ny > 0.15) continue;
           const upProg = Math.max(0, Math.min(1, -ny));
           // Tapered anime aura silhouette
-          const wFactor = upProg < 0.25 ? 0.75 + upProg : 1.0 - (upProg - 0.25) * 0.65;
+          const wFactor =
+            shapeMode === 'spiral'
+              ? 0.8 + 0.25 * Math.sin(upProg * 8 - phase * 6 * speed)
+              : upProg < 0.25
+              ? 0.75 + upProg
+              : 1.0 - (upProg - 0.25) * 0.65;
           const localHalfW = Math.max(2, baseW * wFactor);
           for (let x = 0; x < w; x++) {
             const dx = (x - cx) / localHalfW;
@@ -630,10 +644,10 @@ export function synthesizeEnhancedLabFrames(
         const streams = Math.max(3, Math.round(4 + density * 9));
         for (let i = 0; i < streams; i++) {
           const life = ((i / streams) + phase * speed * 1.1) % 1;
-          const baseOffset = (hash2d(i, 61, mod.seed) - 0.5) * radius * 1.9;
+          const baseOffset = (hash2d(i, 61, mod.seed) - 0.5) * radius * 1.9 * widthMul;
           const perpX = -Math.sin(angleRad);
           const perpY = Math.cos(angleRad);
-          const len = radius * (0.7 + hash2d(i, 62, mod.seed) * 0.8);
+          const len = radius * (0.7 + hash2d(i, 62, mod.seed) * 0.8) * ampMul;
           const startShift = (life - 0.5) * radius * 1.4;
           const steps = Math.max(10, Math.ceil(len));
           for (let s = 0; s <= steps; s++) {
@@ -652,9 +666,9 @@ export function synthesizeEnhancedLabFrames(
         const bands = Math.max(2, Math.round(3 + density * 5));
         for (let b = 0; b < bands; b++) {
           const prog = ((b / bands) + phase * speed * 0.9) % 1;
-          const rX = Math.max(3, radius * (0.35 + prog * 1.05));
-          const rY = rX * (0.72 + (b % 2) * 0.35);
-          const steps = Math.max(20, Math.ceil(rX * 6));
+          const rX = Math.max(3, radius * (0.35 + prog * 1.05) * widthMul);
+          const rY = rX * (0.72 + (b % 2) * 0.35) * ampMul;
+          const steps = Math.max(20, Math.ceil(Math.max(rX, rY) * 6));
           for (let s = 0; s < steps; s++) {
             const a = (s / steps) * Math.PI * 2;
             const shimmer = Math.sin(a * 6 + phase * 8 + b) * (1 + chaos * 2.4);
@@ -669,7 +683,7 @@ export function synthesizeEnhancedLabFrames(
         const spikeCount = Math.max(3, Math.round(3 + density * 5));
         const groundY = Math.min(h - 2, Math.round(cy + radius * 0.65));
         // Ground crack strip
-        for (let x = Math.max(1, Math.round(cx - radius * 1.1)); x < Math.min(w - 1, Math.round(cx + radius * 1.1)); x++) {
+        for (let x = Math.max(1, Math.round(cx - radius * 1.1 * widthMul)); x < Math.min(w - 1, Math.round(cx + radius * 1.1 * widthMul)); x++) {
           const j = Math.round((hash2d(x, 71, mod.seed) - 0.5) * 2);
           plotPx(grid, x, groundY + j, mod.colorEdge);
           plotPx(grid, x, groundY + j - 1, mod.colorMid);
@@ -677,9 +691,9 @@ export function synthesizeEnhancedLabFrames(
         for (let i = 0; i < spikeCount; i++) {
           const stagger = i / Math.max(1, spikeCount);
           const emerge = count === 1 ? 1 : Math.max(0.15, Math.min(1, (phase * 1.65 - stagger * 0.45) * speed));
-          const sx = cx + (i - (spikeCount - 1) / 2) * ((radius * 1.6) / Math.max(1, spikeCount - 1));
-          const maxH = radius * (0.85 + hash2d(i, 73, mod.seed) * 0.75) * emerge;
-          const baseHalfW = Math.max(1.5, (radius * 0.24) * (0.7 + hash2d(i, 75, mod.seed) * 0.5));
+          const sx = cx + (i - (spikeCount - 1) / 2) * ((radius * 1.6 * widthMul) / Math.max(1, spikeCount - 1));
+          const maxH = radius * (0.85 + hash2d(i, 73, mod.seed) * 0.75) * emerge * ampMul;
+          const baseHalfW = Math.max(1.5, (radius * 0.24) * (0.7 + hash2d(i, 75, mod.seed) * 0.5) * widthMul);
           const lean = (hash2d(i, 77, mod.seed) - 0.5) * (0.4 + chaos * 0.7) * maxH;
           const steps = Math.max(4, Math.ceil(maxH));
           for (let s = 0; s <= steps; s++) {
@@ -698,9 +712,9 @@ export function synthesizeEnhancedLabFrames(
         const puffs = Math.max(5, Math.round(6 + density * 14));
         for (let i = 0; i < puffs; i++) {
           const life = ((i / puffs) + phase * speed) % 1;
-          const spread = (hash2d(i, 83, mod.seed) - 0.5) * radius * 2.1;
+          const spread = (hash2d(i, 83, mod.seed) - 0.5) * radius * 2.1 * widthMul;
           const px = cx + spread * (0.35 + life * 0.85);
-          const py = cy + radius * 0.4 - life * radius * (0.85 + chaos * 0.4);
+          const py = cy + radius * 0.4 - life * radius * (0.85 + chaos * 0.4) * ampMul;
           const pr = Math.max(1.2, radius * (0.12 + life * 0.22));
           for (let dy = -Math.ceil(pr); dy <= Math.ceil(pr); dy++) {
             for (let dx = -Math.ceil(pr); dx <= Math.ceil(pr); dx++) {
@@ -1173,7 +1187,7 @@ export function synthesizeSmearFrames(
 }
 
 // =========================================================
-// 5. REAL-TIME FLUID LAB ENGINE (PLAY / PAUSE / RESET + BAKE)
+// 5. REAL-TIME FLUID LAB ENGINE (CONTINUOUS 2D FLUID PHYSICS)
 // =========================================================
 export interface FluidTypeMeta {
   id: FxFluidType;
@@ -1183,26 +1197,204 @@ export interface FluidTypeMeta {
 }
 
 export const FLUID_TYPE_PRESETS: FluidTypeMeta[] = [
-  { id: 'water', label: 'Agua', desc: 'Fluido ligero con espuma blanca y ondas', defaults: { density: 62, viscosity: 18, pressure: 65, turbulence: 38, speed: 115, foam: 72, ripple: 68, colors: ['#f0f9ff', '#67e8f9', '#0284c7', '#0c4a6e'] } },
-  { id: 'lava', label: 'Lava', desc: 'Magma denso y viscoso incandescente', defaults: { density: 86, viscosity: 78, pressure: 48, turbulence: 44, speed: 62, foam: 55, ripple: 34, colors: ['#fef9c3', '#facc15', '#ea580c', '#7f1d1d'] } },
-  { id: 'blood', label: 'Sangre Estilizada', desc: 'Salpicadura arcade de alto contraste', defaults: { density: 70, viscosity: 42, pressure: 78, turbulence: 32, speed: 128, foam: 22, ripple: 45, colors: ['#fecdd3', '#f43f5e', '#be123c', '#4c0519'] } },
-  { id: 'liquid_energy', label: 'Energía Líquida', desc: 'Fluido neón luminoso de baja gravedad', defaults: { density: 58, viscosity: 25, pressure: 74, turbulence: 68, speed: 120, foam: 85, ripple: 82, colors: ['#ffffff', '#22d3ee', '#a855f7', '#312e81'] } },
-  { id: 'mud', label: 'Lodo', desc: 'Barro espeso de alta viscosidad', defaults: { density: 90, viscosity: 88, pressure: 35, turbulence: 22, speed: 52, foam: 12, ripple: 20, colors: ['#d6d3d1', '#a16207', '#713f12', '#292524'] } },
-  { id: 'acid', label: 'Ácido', desc: 'Líquido corrosivo burbujeante verde', defaults: { density: 66, viscosity: 32, pressure: 62, turbulence: 56, speed: 98, foam: 78, ripple: 72, colors: ['#f7fee7', '#a3e635', '#16a34a', '#14532d'] } },
-  { id: 'custom', label: 'Personalizado', desc: 'Paleta y física completamente libres', defaults: { density: 65, viscosity: 35, pressure: 60, turbulence: 42, speed: 100, foam: 50, ripple: 50 } },
+  {
+    id: 'water',
+    label: 'Agua',
+    desc: 'Fluido continuo ligero con espuma, tensión superficial y ondas',
+    defaults: {
+      density: 68,
+      viscosity: 18,
+      surfaceTension: 64,
+      pressure: 66,
+      turbulence: 36,
+      speed: 112,
+      inertia: 68,
+      expansion: 58,
+      contraction: 38,
+      foam: 74,
+      ripple: 68,
+      colors: ['#f0f9ff', '#67e8f9', '#0284c7', '#0c4a6e'],
+    },
+  },
+  {
+    id: 'lava',
+    label: 'Lava',
+    desc: 'Magma espeso, alta tensión superficial e incandescente',
+    defaults: {
+      density: 88,
+      viscosity: 82,
+      surfaceTension: 86,
+      pressure: 52,
+      turbulence: 40,
+      speed: 62,
+      inertia: 84,
+      expansion: 44,
+      contraction: 68,
+      foam: 58,
+      ripple: 34,
+      colors: ['#fef9c3', '#facc15', '#ea580c', '#7f1d1d'],
+    },
+  },
+  {
+    id: 'plasma',
+    label: 'Plasma',
+    desc: 'Fluido ionizado inestable con arcos, vórtices y alta presión',
+    defaults: {
+      density: 64,
+      viscosity: 22,
+      surfaceTension: 46,
+      pressure: 80,
+      turbulence: 74,
+      speed: 126,
+      inertia: 54,
+      expansion: 72,
+      contraction: 48,
+      foam: 86,
+      ripple: 84,
+      colors: ['#ffffff', '#f5d0fe', '#d946ef', '#4a044e'],
+    },
+  },
+  {
+    id: 'liquid_energy',
+    label: 'Energía líquida',
+    desc: 'Energía fluida luminosa de baja gravedad y flujo elástico',
+    defaults: {
+      density: 62,
+      viscosity: 26,
+      surfaceTension: 54,
+      pressure: 74,
+      turbulence: 64,
+      speed: 118,
+      inertia: 64,
+      expansion: 66,
+      contraction: 52,
+      foam: 84,
+      ripple: 80,
+      colors: ['#ffffff', '#22d3ee', '#818cf8', '#312e81'],
+    },
+  },
+  {
+    id: 'mud',
+    label: 'Lodo',
+    desc: 'Barro denso y pesado con fuerte cohesión y baja expansión',
+    defaults: {
+      density: 92,
+      viscosity: 90,
+      surfaceTension: 82,
+      pressure: 34,
+      turbulence: 18,
+      speed: 52,
+      inertia: 88,
+      expansion: 32,
+      contraction: 76,
+      foam: 14,
+      ripple: 20,
+      colors: ['#d6d3d1', '#a16207', '#713f12', '#292524'],
+    },
+  },
+  {
+    id: 'blood',
+    label: 'Sangre',
+    desc: 'Fluido carmesí cohesivo con salpicaduras densas',
+    defaults: {
+      density: 78,
+      viscosity: 42,
+      surfaceTension: 72,
+      gravity: 58,
+      chaos: 28,
+      pressure: 62,
+      turbulence: 34,
+      speed: 96,
+      inertia: 72,
+      expansion: 48,
+      contraction: 56,
+      foam: 24,
+      ripple: 45,
+      colors: ['#fecaca', '#ef4444', '#b91c1c', '#450a0a'],
+    },
+  },
+  {
+    id: 'acid',
+    label: 'Ácido',
+    desc: 'Líquido corrosivo efervescente con burbujas reactivas',
+    defaults: {
+      density: 70,
+      viscosity: 32,
+      surfaceTension: 58,
+      gravity: 48,
+      chaos: 46,
+      pressure: 64,
+      turbulence: 58,
+      speed: 98,
+      inertia: 60,
+      expansion: 62,
+      contraction: 44,
+      foam: 82,
+      ripple: 74,
+      colors: ['#f7fee7', '#a3e635', '#16a34a', '#14532d'],
+    },
+  },
+  {
+    id: 'dense_smoke',
+    label: 'Humo denso',
+    desc: 'Nube volumétrica ascendente con expansión orgánica y turbulencia',
+    defaults: {
+      density: 76,
+      viscosity: 48,
+      surfaceTension: 22,
+      gravity: -35,
+      chaos: 52,
+      pressure: 58,
+      turbulence: 68,
+      speed: 78,
+      inertia: 72,
+      expansion: 84,
+      contraction: 26,
+      foam: 45,
+      ripple: 54,
+      colors: ['#f8fafc', '#cbd5e1', '#64748b', '#1e293b'],
+    },
+  },
+  {
+    id: 'custom',
+    label: 'Fluido personalizado',
+    desc: 'Física y paleta completamente configurables manualmente',
+    defaults: {
+      density: 68,
+      viscosity: 35,
+      surfaceTension: 60,
+      gravity: 50,
+      chaos: 32,
+      pressure: 60,
+      turbulence: 44,
+      speed: 100,
+      inertia: 65,
+      expansion: 56,
+      contraction: 45,
+      foam: 55,
+      ripple: 55,
+    },
+  },
 ];
 
 export const DEFAULT_FLUID_CONFIG: FxFluidConfig = {
   fluidType: 'water',
   emitterMode: 'splash',
-  density: 64,
-  viscosity: 22,
+  scalePreset: 'medium_stream',
+  density: 68,
+  viscosity: 18,
+  surfaceTension: 64,
+  gravity: 50,
+  chaos: 32,
   pressure: 66,
-  turbulence: 40,
+  turbulence: 36,
   speed: 112,
   directionDeg: 270,
-  foam: 70,
-  ripple: 65,
+  inertia: 68,
+  expansion: 58,
+  contraction: 38,
+  foam: 74,
+  ripple: 68,
   colors: ['#f0f9ff', '#67e8f9', '#0284c7', '#0c4a6e'],
   seed: 5120,
 };
@@ -1233,70 +1425,120 @@ function nextRand(state: FluidSimState): number {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
+function getNormalizedFluidCfg(cfg: FxFluidConfig): FxFluidConfig {
+  return {
+    ...DEFAULT_FLUID_CONFIG,
+    ...cfg,
+    scalePreset: cfg.scalePreset || 'medium_stream',
+    surfaceTension: typeof cfg.surfaceTension === 'number' ? cfg.surfaceTension : 60,
+    gravity: typeof cfg.gravity === 'number' ? cfg.gravity : 50,
+    chaos: typeof cfg.chaos === 'number' ? cfg.chaos : 32,
+    inertia: typeof cfg.inertia === 'number' ? cfg.inertia : 65,
+    expansion: typeof cfg.expansion === 'number' ? cfg.expansion : 55,
+    contraction: typeof cfg.contraction === 'number' ? cfg.contraction : 42,
+  };
+}
+
 export function createFluidSimState(cfg: FxFluidConfig, width: number, height: number): FluidSimState {
-  const w = Math.max(12, Math.min(256, Math.round(width)));
-  const h = Math.max(12, Math.min(256, Math.round(height)));
+  const ncfg = getNormalizedFluidCfg(cfg);
+  const w = Math.max(16, Math.min(384, Math.round(width)));
+  const h = Math.max(16, Math.min(384, Math.round(height)));
   const state: FluidSimState = {
     width: w,
     height: h,
     tick: 0,
     particles: [],
-    rngState: (cfg.seed || 1337) >>> 0,
+    rngState: (ncfg.seed || 1337) >>> 0,
   };
-  // Pre-seed particles depending on emitter mode
-  const initialCount = Math.max(18, Math.round(24 + (cfg.density / 100) * 44));
+  const initialCount = Math.max(28, Math.round(32 + (ncfg.density / 100) * 54));
   for (let i = 0; i < initialCount; i++) {
-    spawnFluidParticle(state, cfg, true);
+    spawnFluidParticle(state, ncfg, true);
   }
+  return state;
+}
+
+/**
+ * Non-destructively expands or resizes an active fluid simulation without wiping momentum or particles.
+ */
+export function resizeFluidSimState(
+  state: FluidSimState,
+  nextWidth: number,
+  nextHeight: number
+): FluidSimState {
+  const nw = Math.max(16, Math.min(384, Math.round(nextWidth)));
+  const nh = Math.max(16, Math.min(384, Math.round(nextHeight)));
+  if (nw === state.width && nh === state.height) return state;
+
+  const dx = (nw - state.width) * 0.5;
+  const dy = (nh - state.height) * 0.5;
+  for (const p of state.particles) {
+    p.x += dx;
+    p.y += dy;
+  }
+  state.width = nw;
+  state.height = nh;
   return state;
 }
 
 function spawnFluidParticle(state: FluidSimState, cfg: FxFluidConfig, initial: boolean = false) {
   const { width: w, height: h } = state;
   const dirRad = (cfg.directionDeg * Math.PI) / 180;
-  const speedMul = (cfg.speed / 100) * Math.min(w, h) * 0.048;
+  const minDim = Math.min(w, h);
+  const expNorm = (cfg.expansion ?? 55) / 100;
+  const conNorm = (cfg.contraction ?? 42) / 100;
+  const speedMul = (cfg.speed / 100) * minDim * (0.042 + expNorm * 0.02);
   const r1 = nextRand(state);
   const r2 = nextRand(state);
   const r3 = nextRand(state);
 
   let x = w * 0.5;
-  let y = h * 0.65;
+  let y = cfg.fluidType === 'dense_smoke' ? h * 0.72 : h * 0.62;
   let vx = 0;
   let vy = 0;
 
   if (cfg.emitterMode === 'splash') {
     x = w * (0.44 + r1 * 0.12);
-    y = h * (0.64 + r2 * 0.08);
-    const a = dirRad + (r3 - 0.5) * 1.85;
-    const sp = speedMul * (0.55 + r1 * 0.95);
+    y = h * (0.58 + r2 * 0.08);
+    const a = dirRad + (r3 - 0.5) * (1.2 + expNorm * 1.15 - conNorm * 0.4);
+    const sp = speedMul * (0.55 + r1 * 0.9);
     vx = Math.cos(a) * sp;
     vy = Math.sin(a) * sp;
   } else if (cfg.emitterMode === 'stream') {
-    x = w * 0.22;
-    y = h * (0.42 + (r1 - 0.5) * 0.1);
-    const a = dirRad + (r2 - 0.5) * 0.28;
-    const sp = speedMul * (0.9 + r3 * 0.55);
+    x = w * 0.2;
+    y = h * (0.44 + (r1 - 0.5) * 0.09);
+    const a = dirRad + (r2 - 0.5) * (0.18 + expNorm * 0.25);
+    const sp = speedMul * (0.95 + r3 * 0.5);
     vx = Math.cos(a) * sp;
     vy = Math.sin(a) * sp;
   } else if (cfg.emitterMode === 'wave') {
-    x = initial ? w * r1 : w * 0.1;
-    y = h * (0.58 + Math.sin(x * 0.22) * 0.12 + (r2 - 0.5) * 0.12);
-    vx = speedMul * (0.8 + r3 * 0.45);
-    vy = -speedMul * 0.25 * Math.cos(r1 * Math.PI * 2);
+    x = initial ? w * (0.14 + r1 * 0.72) : w * 0.12;
+    y = h * (0.56 + Math.sin(x * 0.18) * 0.1 + (r2 - 0.5) * 0.09);
+    vx = speedMul * (0.82 + r3 * 0.42);
+    vy = -speedMul * 0.22 * Math.cos(r1 * Math.PI * 2);
   } else if (cfg.emitterMode === 'geyser') {
-    x = w * (0.47 + (r1 - 0.5) * 0.08);
-    y = h * 0.86;
-    const a = -Math.PI * 0.5 + (r2 - 0.5) * 0.42;
-    const sp = speedMul * (1.1 + r3 * 0.7);
+    x = w * (0.46 + (r1 - 0.5) * 0.08);
+    y = h * 0.82;
+    const a = -Math.PI * 0.5 + (r2 - 0.5) * (0.28 + expNorm * 0.32);
+    const sp = speedMul * (1.08 + r3 * 0.65);
     vx = Math.cos(a) * sp;
     vy = Math.sin(a) * sp;
   } else {
     // pool
-    x = w * (0.15 + r1 * 0.7);
-    y = h * (0.62 + r2 * 0.22);
-    vx = (r3 - 0.5) * speedMul * 0.55;
-    vy = (r2 - 0.5) * speedMul * 0.25;
+    x = w * (0.18 + r1 * 0.64);
+    y = h * (0.62 + r2 * 0.18);
+    vx = (r3 - 0.5) * speedMul * 0.5;
+    vy = (r2 - 0.5) * speedMul * 0.22;
   }
+
+  const scaleMul =
+    cfg.scalePreset === 'small_drop' ? 0.72 : cfg.scalePreset === 'massive_torrent' ? 1.32 : 1;
+  const chaosSpread = 1 + ((cfg.chaos ?? 32) / 100) * 0.9;
+  const radius = Math.max(
+    1.4,
+    minDim * (0.048 + r3 * 0.032) * (0.68 + cfg.density / 185) * (0.85 + conNorm * 0.2) * scaleMul
+  );
+  vx *= 1 + (r2 - 0.5) * 0.35 * ((cfg.chaos ?? 32) / 100) * chaosSpread * 0.5;
+  vy *= 1 + (r1 - 0.5) * 0.35 * ((cfg.chaos ?? 32) / 100) * chaosSpread * 0.5;
 
   state.particles.push({
     x,
@@ -1304,33 +1546,57 @@ function spawnFluidParticle(state: FluidSimState, cfg: FxFluidConfig, initial: b
     vx,
     vy,
     life: initial ? Math.floor(r1 * 18) : 0,
-    maxLife: Math.round(28 + r2 * 26),
-    radius: Math.max(1.3, Math.min(w, h) * (0.042 + r3 * 0.032) * (0.7 + cfg.density / 180)),
+    maxLife: Math.round((34 + r2 * 30) * (cfg.scalePreset === 'small_drop' ? 0.8 : cfg.scalePreset === 'massive_torrent' ? 1.18 : 1)),
+    radius,
   });
 }
 
-export function stepFluidSimulation(state: FluidSimState, cfg: FxFluidConfig): FluidSimState {
+export function stepFluidSimulation(
+  state: FluidSimState,
+  rawCfg: FxFluidConfig,
+  adaptiveExpand: boolean = false
+): FluidSimState {
+  const cfg = getNormalizedFluidCfg(rawCfg);
   const { width: w, height: h } = state;
   state.tick += 1;
 
-  const viscDamp = 1 - Math.max(0.015, (cfg.viscosity / 100) * 0.14);
-  const grav =
-    cfg.fluidType === 'liquid_energy'
-      ? Math.min(w, h) * 0.002
-      : Math.min(w, h) * (0.009 + (cfg.density / 100) * 0.008);
-  const turbAmt = (cfg.turbulence / 100) * Math.min(w, h) * 0.012;
-  const pressurePush = (cfg.pressure / 100) * 0.24;
-  const maxParticles = Math.max(24, Math.round(30 + (cfg.density / 100) * 65));
+  const inertiaNorm = Math.max(0.05, Math.min(1, cfg.inertia / 100));
+  const expNorm = cfg.expansion / 100;
+  const conNorm = cfg.contraction / 100;
+  const tensionNorm = (cfg.surfaceTension ?? 60) / 100;
+  const viscNorm = cfg.viscosity / 100;
+  const chaosNorm = (cfg.chaos ?? 32) / 100;
+  const gravityWeight = (cfg.gravity ?? 50) / 50; // 0 = weightless, 1 = normal weight, 2 = heavy, <0 = buoyant
+  const scalePresetFactor =
+    cfg.scalePreset === 'small_drop' ? 0.62 : cfg.scalePreset === 'massive_torrent' ? 1.48 : 1;
+  const minDim = Math.min(w, h);
 
-  // Spawn continuous particles
-  const spawnPerTick = Math.max(1, Math.round(1 + (cfg.speed / 100) * 2.2));
+  // Higher inertia retains velocity longer; viscosity adds drag against sudden velocity deltas
+  const velRetain = (0.76 + inertiaNorm * 0.21) * (1 - viscNorm * 0.16);
+  const forceWeight = 1 - inertiaNorm * 0.58;
+
+  let grav = minDim * (0.0085 + (cfg.density / 100) * 0.0075) * gravityWeight;
+  if (cfg.fluidType === 'dense_smoke') {
+    grav = minDim * (0.0055 + expNorm * 0.004) * (typeof rawCfg.gravity === 'number' ? gravityWeight : -1);
+  } else if (cfg.fluidType === 'liquid_energy' || cfg.fluidType === 'plasma') {
+    grav = minDim * 0.003 * gravityWeight;
+  } else if (cfg.fluidType === 'lava' || cfg.fluidType === 'mud') {
+    grav = minDim * (0.01 + (cfg.density / 100) * 0.006) * (1 - viscNorm * 0.35) * gravityWeight;
+  }
+
+  const turbAmt = ((cfg.turbulence / 100) + chaosNorm * 0.65) * minDim * 0.013;
+  const pressurePush = (cfg.pressure / 100) * (0.22 + expNorm * 0.24) * (cfg.scalePreset === 'massive_torrent' ? 1.2 : 1);
+  const cohesionPull = (0.02 + (conNorm * 0.45 + tensionNorm * 0.75) * 0.14) * (1 - expNorm * 0.3);
+  const maxParticles = Math.max(20, Math.round((38 + (cfg.density / 100) * 78) * scalePresetFactor));
+
+  const spawnPerTick = Math.max(1, Math.round((1 + (cfg.speed / 100) * 2.4) * scalePresetFactor));
   for (let s = 0; s < spawnPerTick; s++) {
     if (state.particles.length < maxParticles) {
       spawnFluidParticle(state, cfg, false);
     }
   }
 
-  // Pairwise soft pressure separation (capped loop for smooth 60fps perf)
+  // Unified SPH-like short-range repulsion (pressure + expansion) + medium-range cohesion (surface tension + contraction)
   const pts = state.particles;
   const n = pts.length;
   for (let i = 0; i < n; i++) {
@@ -1339,50 +1605,90 @@ export function stepFluidSimulation(state: FluidSimState, cfg: FxFluidConfig): F
       const b = pts[j];
       const dx = b.x - a.x;
       const dy = b.y - a.y;
-      const minDist = (a.radius + b.radius) * 0.72;
+      const minDist = (a.radius + b.radius) * (0.76 + expNorm * 0.22);
+      const cohesionDist = (a.radius + b.radius) * (1.75 + conNorm * 0.55 + tensionNorm * 0.75);
       const d2 = dx * dx + dy * dy;
-      if (d2 > 0.001 && d2 < minDist * minDist) {
+      if (d2 > 0.001 && d2 < cohesionDist * cohesionDist) {
         const d = Math.sqrt(d2);
-        const f = ((minDist - d) / minDist) * pressurePush;
         const nx = dx / d;
         const ny = dy / d;
-        a.vx -= nx * f;
-        a.vy -= ny * f;
-        b.vx += nx * f;
-        b.vy += ny * f;
+        if (d < minDist) {
+          const f = ((minDist - d) / minDist) * pressurePush;
+          a.vx -= nx * f;
+          a.vy -= ny * f;
+          b.vx += nx * f;
+          b.vy += ny * f;
+        } else {
+          // Cohesion & surface tension draws droplets into continuous connected streams / rounded beads
+          const pull =
+            ((d - minDist) / Math.max(0.5, cohesionDist - minDist)) *
+            cohesionPull *
+            (1 - d / cohesionDist);
+          a.vx += nx * pull;
+          a.vy += ny * pull;
+          b.vx -= nx * pull;
+          b.vy -= ny * pull;
+        }
       }
     }
   }
 
-  const floorY = h * 0.88;
+  const floorY = adaptiveExpand ? h * 0.94 : h * 0.88;
+  const dirRad = (cfg.directionDeg * Math.PI) / 180;
+  const dirForce = ((cfg.speed - 60) / 140) * minDim * 0.0022;
   const alive: FluidSimParticle[] = [];
 
   for (const p of pts) {
-    // Curl-like turbulence + ripple oscillation
-    const rippleWave = Math.sin(p.x * 0.28 + state.tick * 0.24) * (cfg.ripple / 100) * 0.22;
-    const tAngle = smoothNoise(p.x * 0.14, p.y * 0.14 + state.tick * 0.08, cfg.seed) * Math.PI * 2;
-    p.vx = (p.vx + Math.cos(tAngle) * turbAmt) * viscDamp;
-    p.vy = (p.vy + grav + Math.sin(tAngle) * turbAmt + rippleWave) * viscDamp;
+    const rippleWave =
+      Math.sin(p.x * 0.26 + state.tick * 0.22) * (cfg.ripple / 100) * 0.24;
+    const swirlBias =
+      cfg.fluidType === 'plasma' || cfg.fluidType === 'liquid_energy'
+        ? Math.cos(state.tick * 0.14 + p.life * 0.18) * 0.18
+        : 0;
+    const tAngle =
+      smoothNoise(p.x * 0.13, p.y * 0.13 + state.tick * 0.075, cfg.seed) * Math.PI * 2;
+
+    const fx = Math.cos(tAngle) * turbAmt + Math.cos(dirRad) * dirForce + swirlBias;
+    const fy = Math.sin(tAngle) * turbAmt + grav + rippleWave + Math.sin(dirRad) * dirForce;
+
+    p.vx = p.vx * velRetain + fx * forceWeight;
+    p.vy = p.vy * velRetain + fy * forceWeight;
+
+    // Acid fizz upward micro-bursts
+    if (cfg.fluidType === 'acid' && nextRand(state) < 0.05) {
+      p.vy -= 0.45 * (cfg.foam / 100);
+    }
 
     p.x += p.vx;
     p.y += p.vy;
     p.life += 1;
 
-    // Floor & side bounds with bounce / splash
-    if (p.y > floorY) {
+    if (!adaptiveExpand && cfg.fluidType !== 'dense_smoke' && p.y > floorY) {
       p.y = floorY;
-      p.vy = -Math.abs(p.vy) * (0.28 + (1 - cfg.viscosity / 100) * 0.3);
-      p.vx += (nextRand(state) - 0.5) * (cfg.pressure / 100) * 0.9;
+      const bounce = (0.24 + (1 - viscNorm) * 0.28) * (1 - conNorm * 0.35);
+      p.vy = -Math.abs(p.vy) * bounce;
+      p.vx += (nextRand(state) - 0.5) * (cfg.pressure / 100) * (0.45 + expNorm * 0.8);
+    } else if (adaptiveExpand && cfg.fluidType !== 'dense_smoke' && p.y > floorY) {
+      // Gentle floor Cushion when canvas can expand horizontally/vertically
+      p.vy *= -0.22;
+      p.y = floorY;
+      p.vx += (nextRand(state) - 0.5) * (cfg.pressure / 100) * (0.5 + expNorm * 0.85);
     }
-    if (p.x < 2) {
-      p.x = 2;
-      p.vx = Math.abs(p.vx) * 0.55;
-    } else if (p.x > w - 3) {
-      p.x = w - 3;
-      p.vx = -Math.abs(p.vx) * 0.55;
+    if (!adaptiveExpand) {
+      if (p.x < 2) {
+        p.x = 2;
+        p.vx = Math.abs(p.vx) * 0.55;
+      } else if (p.x > w - 3) {
+        p.x = w - 3;
+        p.vx = -Math.abs(p.vx) * 0.55;
+      }
+      if (cfg.fluidType === 'dense_smoke' && p.y < 2) {
+        p.y = 2;
+        p.vy = Math.abs(p.vy) * 0.2;
+      }
     }
 
-    if (p.life < p.maxLife && p.y > -h * 0.25) {
+    if (p.life < p.maxLife && p.y > -h * 0.5 && p.y < h * 1.35) {
       alive.push(p);
     }
   }
@@ -1391,16 +1697,48 @@ export function stepFluidSimulation(state: FluidSimState, cfg: FxFluidConfig): F
   return state;
 }
 
-export function renderFluidStateToGrid(
+export function checkFluidNeedsExpansion(
   state: FluidSimState,
   cfg: FxFluidConfig
-): (string | null)[][] {
+): { growX: boolean; growY: boolean } {
   const { width: w, height: h, particles } = state;
-  const field = new Float32Array(w * h);
+  const margin = Math.max(3, Math.round(Math.min(w, h) * 0.08));
+  const expFactor = (cfg.expansion ?? 55) / 100;
+  let nearSide = 0;
+  let nearVert = 0;
+  for (const p of particles) {
+    const r = p.radius * 1.25;
+    if (p.x - r <= margin || p.x + r >= w - margin) nearSide += 1;
+    if (
+      p.y - r <= margin ||
+      (cfg.fluidType === 'dense_smoke' && p.y - r <= margin + 2) ||
+      p.y + r >= h - margin
+    ) {
+      nearVert += 1;
+    }
+  }
+  const threshold = expFactor > 0.6 ? 1 : 2;
+  return {
+    growX: nearSide >= threshold,
+    growY: nearVert >= threshold + 1,
+  };
+}
+
+export function renderFluidStateToGrid(
+  state: FluidSimState,
+  rawCfg: FxFluidConfig
+): (string | null)[][] {
+  const cfg = getNormalizedFluidCfg(rawCfg);
+  const { width: w, height: h, particles } = state;
+  const rawField = new Float32Array(w * h);
   const velField = new Float32Array(w * h);
+  const expNorm = cfg.expansion / 100;
+  const conNorm = cfg.contraction / 100;
+  const tensionNorm = (cfg.surfaceTension ?? 60) / 100;
+  const spreadMul = 1.65 + expNorm * 0.45 - conNorm * 0.18 + tensionNorm * 0.14;
 
   for (const p of particles) {
-    const r = p.radius * 1.45;
+    const r = Math.max(1.8, p.radius * spreadMul);
     const r2 = r * r;
     const x0 = Math.max(0, Math.floor(p.x - r));
     const x1 = Math.min(w - 1, Math.ceil(p.x + r));
@@ -1417,18 +1755,37 @@ export function renderFluidStateToGrid(
           const wgt = 1 - d2 / r2;
           const contrib = wgt * wgt;
           const idx = y * w + x;
-          field[idx] += contrib;
+          rawField[idx] += contrib;
           velField[idx] += contrib * spd;
         }
       }
     }
   }
 
+  // Smooth meniscus & bridging pass modulated by surfaceTension so streams never fragment awkwardly
+  const field = new Float32Array(w * h);
+  const neighborW = 0.065 + tensionNorm * 0.045;
+  const centerW = 1 - neighborW * 4;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      const center = rawField[idx];
+      const left = x > 0 ? rawField[idx - 1] : 0;
+      const right = x < w - 1 ? rawField[idx + 1] : 0;
+      const up = y > 0 ? rawField[idx - w] : 0;
+      const down = y < h - 1 ? rawField[idx + w] : 0;
+      field[idx] = center * centerW + (left + right + up + down) * neighborW;
+    }
+  }
+
   const grid = createBlankFxGrid(w, h);
   const [cFoam, cLight, cBody, cDeep] = cfg.colors;
-  const threshold = 0.52 - (cfg.density / 100) * 0.16;
-  const foamCutoff = 1.15 - (cfg.foam / 100) * 0.65;
-  const rippleAmp = (cfg.ripple / 100) * 0.16;
+  const threshold = Math.max(
+    0.2,
+    0.46 - (cfg.density / 100) * 0.15 + conNorm * 0.07 - expNorm * 0.06 - tensionNorm * 0.03
+  );
+  const foamCutoff = 1.05 - (cfg.foam / 100) * 0.65;
+  const rippleAmp = (cfg.ripple / 100) * 0.18;
 
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -1436,16 +1793,19 @@ export function renderFluidStateToGrid(
       const val = field[idx];
       if (val < threshold) continue;
 
-      const rippleBias = Math.sin(x * 0.55 + y * 0.25 + state.tick * 0.35) * rippleAmp;
+      const rippleBias = Math.sin(x * 0.52 + y * 0.24 + state.tick * 0.34) * rippleAmp;
       const aboveVal = y > 0 ? field[(y - 1) * w + x] : 0;
       const isTopEdge = aboveVal < threshold;
-      const speedNorm = val > 0 ? velField[idx] / val : 0;
+      const speedNorm = rawField[idx] > 0 ? velField[idx] / rawField[idx] : 0;
 
-      if ((isTopEdge && cfg.foam > 15 && (speedNorm > foamCutoff || ((x + state.tick) & 3) === 0)) || val + rippleBias > 2.35) {
+      if (
+        (isTopEdge && cfg.foam > 15 && (speedNorm > foamCutoff || ((x + state.tick) & 3) === 0)) ||
+        val + rippleBias > 2.15
+      ) {
         grid[y][x] = cFoam;
-      } else if (isTopEdge || val + rippleBias > 1.45) {
+      } else if (isTopEdge || val + rippleBias > 1.32) {
         grid[y][x] = cLight;
-      } else if (val + rippleBias > 0.82) {
+      } else if (val + rippleBias > 0.72) {
         grid[y][x] = cBody;
       } else {
         grid[y][x] = cDeep;
@@ -1456,38 +1816,104 @@ export function renderFluidStateToGrid(
   return grid;
 }
 
+function padGridCenteredLocal(
+  grid: (string | null)[][],
+  targetW: number,
+  targetH: number
+): (string | null)[][] {
+  const srcH = grid.length;
+  const srcW = grid[0]?.length || 0;
+  if (srcW === targetW && srcH === targetH) return grid;
+  const out = createBlankFxGrid(targetW, targetH);
+  const ox = Math.floor((targetW - srcW) / 2);
+  const oy = Math.floor((targetH - srcH) / 2);
+  for (let y = 0; y < srcH; y++) {
+    const dy = y + oy;
+    if (dy < 0 || dy >= targetH) continue;
+    for (let x = 0; x < srcW; x++) {
+      const dx = x + ox;
+      if (dx < 0 || dx >= targetW) continue;
+      out[dy][dx] = grid[y]?.[x] ?? null;
+    }
+  }
+  return out;
+}
+
+export function bakeAdaptiveFluidFrames(
+  cfg: FxFluidConfig,
+  frameCount: number,
+  width: number,
+  height: number,
+  adaptiveExpand: boolean = true,
+  maxCap: number = 256
+): { frames: (string | null)[][][]; width: number; height: number } {
+  const ncfg = getNormalizedFluidCfg(cfg);
+  const count = Math.max(1, Math.min(32, Math.round(frameCount)));
+  const sim = createFluidSimState(ncfg, width, height);
+
+  const maybeExpand = () => {
+    if (!adaptiveExpand) return;
+    const g = checkFluidNeedsExpansion(sim, ncfg);
+    const nw = g.growX && sim.width < maxCap ? Math.min(maxCap, sim.width + 16) : sim.width;
+    const nh = g.growY && sim.height < maxCap ? Math.min(maxCap, sim.height + 16) : sim.height;
+    if (nw !== sim.width || nh !== sim.height) {
+      resizeFluidSimState(sim, nw, nh);
+    }
+  };
+
+  for (let w = 0; w < 8; w++) {
+    stepFluidSimulation(sim, ncfg, adaptiveExpand);
+    maybeExpand();
+  }
+  const rawFrames: (string | null)[][][] = [];
+  for (let f = 0; f < count; f++) {
+    stepFluidSimulation(sim, ncfg, adaptiveExpand);
+    maybeExpand();
+    stepFluidSimulation(sim, ncfg, adaptiveExpand);
+    maybeExpand();
+    rawFrames.push(renderFluidStateToGrid(sim, ncfg));
+  }
+  const finalW = sim.width;
+  const finalH = sim.height;
+  return {
+    frames: rawFrames.map((fr) => padGridCenteredLocal(fr, finalW, finalH)),
+    width: finalW,
+    height: finalH,
+  };
+}
+
 export function bakeFluidFrames(
   cfg: FxFluidConfig,
   frameCount: number,
   width: number,
-  height: number
+  height: number,
+  adaptiveExpand: boolean = true
 ): (string | null)[][][] {
-  const count = Math.max(1, Math.min(32, Math.round(frameCount)));
-  const sim = createFluidSimState(cfg, width, height);
-  // Warmup ticks so baked sequence starts lively
-  for (let w = 0; w < 6; w++) {
-    stepFluidSimulation(sim, cfg);
-  }
-  const frames: (string | null)[][][] = [];
-  for (let f = 0; f < count; f++) {
-    stepFluidSimulation(sim, cfg);
-    stepFluidSimulation(sim, cfg);
-    frames.push(renderFluidStateToGrid(sim, cfg));
-  }
-  return frames;
+  return bakeAdaptiveFluidFrames(cfg, frameCount, width, height, adaptiveExpand).frames;
 }
 
 // =========================================================
-// 6. FX MATERIALS SYSTEM (7 BASE MATERIALS + PIXEL REMAPPING)
+// 6. FX MATERIALS SYSTEM (18 BASE MATERIALS + PIXEL REMAPPING)
 // =========================================================
 export const DEFAULT_FX_MATERIALS: FxMaterialProfile[] = [
-  { id: 'smoke', name: 'Humo Volumétrico', baseType: 'smoke', palette: ['#f1f5f9', '#94a3b8', '#475569', '#1e293b'], ditherStrength: 55, useOutline: false, outlineColor: '#0f172a', glowIntensity: 10, roughness: 35, blendMode: 'normal' },
-  { id: 'fire', name: 'Fuego Incandescente', baseType: 'fire', palette: ['#ffffff', '#fde047', '#f97316', '#991b1b'], ditherStrength: 25, useOutline: false, outlineColor: '#450a0a', glowIntensity: 90, roughness: 20, blendMode: 'screen' },
-  { id: 'electricity', name: 'Electricidad Voltaica', baseType: 'electricity', palette: ['#ffffff', '#bae6fd', '#38bdf8', '#1d4ed8'], ditherStrength: 10, useOutline: false, outlineColor: '#1e1b4b', glowIntensity: 95, roughness: 15, blendMode: 'screen' },
-  { id: 'water', name: 'Agua Cristalina', baseType: 'water', palette: ['#f0f9ff', '#67e8f9', '#0284c7', '#0c4a6e'], ditherStrength: 30, useOutline: false, outlineColor: '#082f49', glowIntensity: 45, roughness: 10, blendMode: 'normal' },
-  { id: 'stone', name: 'Piedra Rugosa', baseType: 'stone', palette: ['#d6d3d1', '#78716c', '#44403c', '#1c1917'], ditherStrength: 45, useOutline: true, outlineColor: '#0c0a09', glowIntensity: 0, roughness: 75, blendMode: 'normal' },
-  { id: 'metal', name: 'Metal Pulido', baseType: 'metal', palette: ['#f8fafc', '#cbd5e1', '#64748b', '#1e293b'], ditherStrength: 18, useOutline: true, outlineColor: '#090d16', glowIntensity: 60, roughness: 25, blendMode: 'normal' },
-  { id: 'crystal', name: 'Cristal Arcano', baseType: 'crystal', palette: ['#ffffff', '#e879f9', '#7c3aed', '#2e1065'], ditherStrength: 22, useOutline: true, outlineColor: '#1e1b4b', glowIntensity: 85, roughness: 12, blendMode: 'screen' },
+  { id: 'stone', name: 'Roca', baseType: 'stone', palette: ['#e7e5e4', '#a8a29e', '#57534e', '#1c1917'], ditherStrength: 35, useOutline: true, outlineColor: '#0c0a09', glowIntensity: 0, roughness: 72, blendMode: 'normal' },
+  { id: 'crystal', name: 'Cristal', baseType: 'crystal', palette: ['#ffffff', '#c4b5fd', '#7c3aed', '#2e1065'], ditherStrength: 20, useOutline: true, outlineColor: '#1e1b4b', glowIntensity: 85, roughness: 14, blendMode: 'screen' },
+  { id: 'metal', name: 'Metal', baseType: 'metal', palette: ['#f8fafc', '#cbd5e1', '#64748b', '#1e293b'], ditherStrength: 18, useOutline: true, outlineColor: '#090d16', glowIntensity: 55, roughness: 25, blendMode: 'normal' },
+  { id: 'earth', name: 'Tierra', baseType: 'earth', palette: ['#d6b89c', '#9a6b44', '#5c3a21', '#27170b'], ditherStrength: 44, useOutline: true, outlineColor: '#170d06', glowIntensity: 0, roughness: 82, blendMode: 'normal' },
+  { id: 'sand', name: 'Arena', baseType: 'sand', palette: ['#fef3c7', '#fcd34d', '#d97706', '#78350f'], ditherStrength: 62, useOutline: false, outlineColor: '#451a03', glowIntensity: 10, roughness: 68, blendMode: 'normal' },
+  { id: 'ice', name: 'Hielo', baseType: 'ice', palette: ['#ffffff', '#bae6fd', '#38bdf8', '#075985'], ditherStrength: 24, useOutline: true, outlineColor: '#082f49', glowIntensity: 68, roughness: 18, blendMode: 'screen' },
+  { id: 'water', name: 'Agua', baseType: 'water', palette: ['#ecfeff', '#67e8f9', '#0284c7', '#0c4a6e'], ditherStrength: 32, useOutline: false, outlineColor: '#082f49', glowIntensity: 48, roughness: 12, blendMode: 'normal' },
+  { id: 'lava', name: 'Lava', baseType: 'lava', palette: ['#fef08a', '#f97316', '#991b1b', '#27120f'], ditherStrength: 30, useOutline: true, outlineColor: '#1a0a07', glowIntensity: 92, roughness: 45, blendMode: 'normal' },
+  { id: 'fire', name: 'Fuego', baseType: 'fire', palette: ['#ffffff', '#fde047', '#f97316', '#991b1b'], ditherStrength: 25, useOutline: false, outlineColor: '#450a0a', glowIntensity: 95, roughness: 22, blendMode: 'screen' },
+  { id: 'plasma', name: 'Plasma', baseType: 'plasma', palette: ['#ffffff', '#f0abfc', '#c026d3', '#4a044e'], ditherStrength: 20, useOutline: false, outlineColor: '#2e1065', glowIntensity: 98, roughness: 20, blendMode: 'screen' },
+  { id: 'energy', name: 'Energía', baseType: 'energy', palette: ['#ffffff', '#67e8f9', '#0ea5e9', '#1e3a8a'], ditherStrength: 16, useOutline: false, outlineColor: '#0f172a', glowIntensity: 92, roughness: 16, blendMode: 'screen' },
+  { id: 'electricity', name: 'Electricidad', baseType: 'electricity', palette: ['#ffffff', '#bae6fd', '#38bdf8', '#1d4ed8'], ditherStrength: 10, useOutline: false, outlineColor: '#1e1b4b', glowIntensity: 100, roughness: 15, blendMode: 'screen' },
+  { id: 'chakra', name: 'Chakra', baseType: 'chakra', palette: ['#ecfeff', '#38bdf8', '#2563eb', '#1e1b4b'], ditherStrength: 18, useOutline: false, outlineColor: '#0f172a', glowIntensity: 94, roughness: 24, blendMode: 'screen' },
+  { id: 'ki', name: 'Ki', baseType: 'ki', palette: ['#ffffff', '#fde047', '#f59e0b', '#b45309'], ditherStrength: 15, useOutline: false, outlineColor: '#451a03', glowIntensity: 96, roughness: 20, blendMode: 'screen' },
+  { id: 'smoke', name: 'Humo', baseType: 'smoke', palette: ['#f1f5f9', '#94a3b8', '#475569', '#1e293b'], ditherStrength: 55, useOutline: false, outlineColor: '#0f172a', glowIntensity: 10, roughness: 38, blendMode: 'normal' },
+  { id: 'fog', name: 'Niebla', baseType: 'fog', palette: ['#f8fafc', '#cbd5e1', '#94a3b8', '#475569'], ditherStrength: 68, useOutline: false, outlineColor: '#334155', glowIntensity: 24, roughness: 28, blendMode: 'screen' },
+  { id: 'vegetation', name: 'Vegetación', baseType: 'vegetation', palette: ['#bef264', '#4ade80', '#15803d', '#14532d'], ditherStrength: 42, useOutline: true, outlineColor: '#052e16', glowIntensity: 12, roughness: 66, blendMode: 'normal' },
+  { id: 'custom', name: 'Material personalizado', baseType: 'custom', palette: ['#ffffff', '#a5b4fc', '#6366f1', '#1e1b4b'], ditherStrength: 30, useOutline: true, outlineColor: '#0f172a', glowIntensity: 55, roughness: 35, blendMode: 'normal' },
 ];
 
 export function applyMaterialToGrid(
@@ -1784,11 +2210,60 @@ export const FX_ORIGIN_LABELS: Record<FxOriginTag, { label: string; color: strin
   modified: { label: 'Modificado', color: '#f59e0b' },
 };
 
+export const FX_LIBRARY_CATEGORIES: {
+  id: FxLibraryPrimaryCategory;
+  label: string;
+  subcategories: string[];
+}[] = [
+  { id: 'impactos', label: 'Impactos', subcategories: ['Smear', 'Chispas', 'Rocas'] },
+  { id: 'explosiones', label: 'Explosiones', subcategories: ['Modular', 'Núcleo', 'Choque'] },
+  { id: 'energia', label: 'Energía', subcategories: ['Ki', 'Plasma', 'Híbrido'] },
+  { id: 'auras', label: 'Auras', subcategories: ['Ki', 'Combate', 'Atmosférica'] },
+  { id: 'proyectiles', label: 'Proyectiles', subcategories: ['Energía', 'Fuego', 'Hielo'] },
+  { id: 'humo', label: 'Humo', subcategories: ['Denso', 'Polvo', 'Ráfaga'] },
+  { id: 'fluidos', label: 'Fluidos', subcategories: ['Agua', 'Lava', 'Ácido', 'Energía Líquida'] },
+  { id: 'electricidad', label: 'Electricidad', subcategories: ['Arco', 'Descarga', 'Estático'] },
+  { id: 'fuego', label: 'Fuego', subcategories: ['Arcade', 'Llama', 'Brasas'] },
+  { id: 'hielo', label: 'Hielo', subcategories: ['Cristal', 'Escarcha', 'Estallido'] },
+  { id: 'personalizados', label: 'Personalizados', subcategories: ['Manual', 'Importado', 'IA'] },
+];
+
+export function resolveFxLibraryPrimaryCategory(
+  preset: FxLibraryPreset
+): FxLibraryPrimaryCategory {
+  if (preset.primaryCategory) return preset.primaryCategory;
+  const orig = preset.origin || preset.recipe?.origin;
+  if (orig === 'manual' || orig === 'modified' || orig === 'imported' || orig === 'ai') {
+    if (
+      preset.category === 'manual' ||
+      preset.category === 'imported' ||
+      preset.recipe?.source === 'manual' ||
+      preset.recipe?.source === 'imported'
+    ) {
+      return 'personalizados';
+    }
+  }
+  const cat = String(preset.category).toLowerCase();
+  if (cat === 'smears' || cat === 'impact' || cat === 'hit_spark' || cat === 'slash' || cat === 'rocks') return 'impactos';
+  if (cat === 'explosion' || cat === 'shockwave' || cat === 'lab') return 'explosiones';
+  if (cat === 'energy' || cat === 'ki' || cat === 'chakra' || cat === 'plasma' || cat === 'mana' || cat === 'beam') return 'energia';
+  if (cat === 'aura') return 'auras';
+  if (cat === 'projectile' || cat === 'particles') return 'proyectiles';
+  if (cat === 'smoke' || cat === 'dust_fx' || cat === 'fog') return 'humo';
+  if (cat === 'fluids' || cat === 'water_splash' || cat === 'acid') return 'fluidos';
+  if (cat === 'electricity' || cat === 'lightning') return 'electricidad';
+  if (cat === 'fire' || cat === 'lava') return 'fuego';
+  if (cat === 'ice') return 'hielo';
+  return 'personalizados';
+}
+
 const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
   {
     id: 'suite-explosion-full',
     name: 'Explosión Modular Completa',
     category: 'lab',
+    primaryCategory: 'explosiones',
+    subcategory: 'Modular',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1807,6 +2282,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-fire-lightning',
     name: 'Fuego + Electricidad + Humo',
     category: 'lab',
+    primaryCategory: 'energia',
+    subcategory: 'Híbrido',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1825,6 +2302,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-smear-slash',
     name: 'Smear Curvo de Espada',
     category: 'smears',
+    primaryCategory: 'impactos',
+    subcategory: 'Smear',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1842,6 +2321,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-fluid-water',
     name: 'Salpicadura de Agua 2D',
     category: 'fluids',
+    primaryCategory: 'fluidos',
+    subcategory: 'Agua',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1859,6 +2340,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-fluid-lava',
     name: 'Géiser de Lava Volcánica',
     category: 'fluids',
+    primaryCategory: 'fluidos',
+    subcategory: 'Lava',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1881,6 +2364,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-rocks-cluster',
     name: 'Cúmulo de Rocas y Escombros',
     category: 'rocks',
+    primaryCategory: 'impactos',
+    subcategory: 'Rocas',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1899,6 +2384,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-particles-sparks',
     name: 'Chispas Metálicas de Impacto',
     category: 'particles',
+    primaryCategory: 'impactos',
+    subcategory: 'Chispas',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1916,6 +2403,8 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
     id: 'suite-fire-cps2',
     name: 'Llamarada Arcade CPS2',
     category: 'fire',
+    primaryCategory: 'fuego',
+    subcategory: 'Arcade',
     origin: 'preset',
     createdAt: '2026-01-01T00:00:00.000Z',
     recipe: {
@@ -1933,6 +2422,143 @@ const BUILTIN_SUITE_PRESETS: FxLibraryPreset[] = [
       },
     },
   },
+  {
+    id: 'suite-aura-ki',
+    name: 'Aura Ki Super Saiya',
+    category: 'aura',
+    primaryCategory: 'auras',
+    subcategory: 'Ki',
+    origin: 'preset',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    recipe: {
+      id: 'suite-aura-ki',
+      name: 'Aura Ki Super Saiya',
+      source: 'aura',
+      origin: 'preset',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      auraConfig: {
+        auraType: 'ki',
+        showCoreEnergy: true,
+        coreStyle: 'flames',
+        colorCore: '#ffffff',
+        colorMid: '#fde047',
+        colorEdge: '#f59e0b',
+        topWidth: 74,
+        midWidth: 102,
+        bottomWidth: 132,
+        height: 112,
+        turbulence: 52,
+        speed: 120,
+        components: {
+          wind: { enabled: true, intensity: 48, color: '#e2e8f0' },
+          rocks: { enabled: true, intensity: 24, color: '#78716c' },
+          sparks: { enabled: true, intensity: 65, color: '#fef08a' },
+          smoke: { enabled: true, intensity: 36, color: '#94a3b8' },
+          particles: { enabled: true, intensity: 88, color: '#fde047' },
+          fragments: { enabled: false, intensity: 45, color: '#a8a29e' },
+          waves: { enabled: true, intensity: 78, color: '#fbbf24' },
+          ambientDistortion: { enabled: true, intensity: 56, color: '#fef9c3' },
+        },
+        seed: 4410,
+      },
+      labAnimated: true,
+      labFrameCount: 8,
+      labLayerMode: 'per_component',
+    },
+  },
+  {
+    id: 'suite-electric-arc',
+    name: 'Descarga Eléctrica Alta Tensión',
+    category: 'electricity',
+    primaryCategory: 'electricidad',
+    subcategory: 'Arco',
+    origin: 'preset',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    recipe: {
+      id: 'suite-electric-arc',
+      name: 'Descarga Eléctrica Alta Tensión',
+      source: 'generator',
+      origin: 'preset',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      generatorConfig: {
+        ...DEFAULT_FX_GENERATOR_CONFIG,
+        effectType: 'electricity',
+        visualStyle: 'cps2',
+        frameCount: 6,
+        seed: 9123,
+      },
+    },
+  },
+  {
+    id: 'suite-ice-burst',
+    name: 'Estallido Glacial de Hielo',
+    category: 'ice',
+    primaryCategory: 'hielo',
+    subcategory: 'Estallido',
+    origin: 'preset',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    recipe: {
+      id: 'suite-ice-burst',
+      name: 'Estallido Glacial de Hielo',
+      source: 'generator',
+      origin: 'preset',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      generatorConfig: {
+        ...DEFAULT_FX_GENERATOR_CONFIG,
+        effectType: 'ice',
+        visualStyle: 'snes',
+        frameCount: 8,
+        seed: 5521,
+      },
+    },
+  },
+  {
+    id: 'suite-smoke-cloud',
+    name: 'Columna de Humo Denso',
+    category: 'smoke',
+    primaryCategory: 'humo',
+    subcategory: 'Denso',
+    origin: 'preset',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    recipe: {
+      id: 'suite-smoke-cloud',
+      name: 'Columna de Humo Denso',
+      source: 'generator',
+      origin: 'preset',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      generatorConfig: {
+        ...DEFAULT_FX_GENERATOR_CONFIG,
+        effectType: 'smoke',
+        visualStyle: 'neo_geo',
+        frameCount: 8,
+        seed: 3340,
+      },
+    },
+  },
+  {
+    id: 'suite-projectile-plasma',
+    name: 'Proyectil de Plasma Veloz',
+    category: 'plasma',
+    primaryCategory: 'proyectiles',
+    subcategory: 'Energía',
+    origin: 'preset',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    recipe: {
+      id: 'suite-projectile-plasma',
+      name: 'Proyectil de Plasma Veloz',
+      source: 'generator',
+      origin: 'preset',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      generatorConfig: {
+        ...DEFAULT_FX_GENERATOR_CONFIG,
+        effectType: 'plasma',
+        visualStyle: 'cps2',
+        direction: 'right',
+        frameCount: 6,
+        seed: 6412,
+      },
+    },
+  },
 ];
 
 export function loadFxLibraryV2(): FxLibraryPreset[] {
@@ -1946,6 +2572,7 @@ export function loadFxLibraryV2(): FxLibraryPreset[] {
           ...parsed.map((p: FxLibraryPreset) => ({
             ...p,
             origin: p.origin || p.recipe?.origin || 'preset',
+            primaryCategory: p.primaryCategory || resolveFxLibraryPrimaryCategory(p),
           })),
           ...BUILTIN_SUITE_PRESETS.filter((b) => !existingIds.has(b.id)),
         ];
@@ -1955,7 +2582,11 @@ export function loadFxLibraryV2(): FxLibraryPreset[] {
     const v1 = loadFxLibraryPresets();
     const userV1 = v1
       .filter((p) => !p.id.startsWith('builtin-'))
-      .map((p) => ({ ...p, origin: (p.origin || 'manual') as FxOriginTag }));
+      .map((p) => ({
+        ...p,
+        origin: (p.origin || 'manual') as FxOriginTag,
+        primaryCategory: resolveFxLibraryPrimaryCategory(p),
+      }));
     return [...userV1, ...BUILTIN_SUITE_PRESETS];
   } catch {
     return BUILTIN_SUITE_PRESETS;
@@ -1966,6 +2597,7 @@ export function saveFxLibraryV2(preset: FxLibraryPreset): FxLibraryPreset[] {
   const tagged: FxLibraryPreset = {
     ...preset,
     origin: preset.origin || preset.recipe.origin || 'manual',
+    primaryCategory: preset.primaryCategory || resolveFxLibraryPrimaryCategory(preset),
     recipe: {
       ...preset.recipe,
       origin: preset.recipe.origin || preset.origin || 'manual',
@@ -1985,6 +2617,69 @@ export function deleteFxLibraryV2(presetId: string): FxLibraryPreset[] {
   const next = loadFxLibraryV2().filter((p) => p.id !== presetId);
   try {
     localStorage.setItem(FX_LIBRARY_V2_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+// =========================================================
+// 8. FAVORITES & RECENTLY USED FX (localStorage PERSISTENCE)
+// =========================================================
+const FX_FAVORITES_STORAGE_KEY = 'pixelclash_fx_favorites_v1';
+const FX_RECENTS_STORAGE_KEY = 'pixelclash_fx_recents_v1';
+
+export interface FxRecentEntry {
+  id: string;
+  name: string;
+  source: 'pixelfx' | 'local' | 'free' | 'example' | 'quick';
+  category: string;
+  openedAt: number;
+  effectId?: string;
+  recipeId?: string;
+}
+
+export function loadFxFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(FX_FAVORITES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function toggleFxFavorite(id: string): string[] {
+  const cur = loadFxFavorites();
+  const exists = cur.includes(id);
+  const next = exists ? cur.filter((x) => x !== id) : [id, ...cur].slice(0, 120);
+  try {
+    localStorage.setItem(FX_FAVORITES_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
+}
+
+export function loadFxRecents(): FxRecentEntry[] {
+  try {
+    const raw = localStorage.getItem(FX_RECENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string');
+  } catch {
+    return [];
+  }
+}
+
+export function recordFxRecent(entry: Omit<FxRecentEntry, 'openedAt'>): FxRecentEntry[] {
+  const item: FxRecentEntry = { ...entry, openedAt: Date.now() };
+  const current = loadFxRecents().filter((r) => r.id !== item.id);
+  const next = [item, ...current].slice(0, 24);
+  try {
+    localStorage.setItem(FX_RECENTS_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore
   }

@@ -34,8 +34,9 @@ export type NewProjectTemplateCategory =
   | 'Todas'
   | 'Personaje'
   | 'Stage'
-  | 'HUD'
+  | 'Animation'
   | 'FX'
+  | 'HUD'
   | 'Portrait'
   | 'Cutscene'
   | 'Tileset'
@@ -85,8 +86,9 @@ const CATEGORIES: NewProjectTemplateCategory[] = [
   'Todas',
   'Personaje',
   'Stage',
-  'HUD',
+  'Animation',
   'FX',
+  'HUD',
   'Portrait',
   'Cutscene',
   'Tileset',
@@ -144,7 +146,7 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
     } else if (cat === 'Portrait') {
       setWidth(spec.resolutions.portrait.w);
       setHeight(spec.resolutions.portrait.h);
-    } else if (cat === 'Cutscene') {
+    } else if (cat === 'Cutscene' || cat === 'Animation') {
       setWidth(spec.resolutions.cutscene.w);
       setHeight(spec.resolutions.cutscene.h);
     }
@@ -226,20 +228,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
       const tpl = PROJECT_TEMPLATES.find((t) => t.id === selectedTemplateId);
       const inferredMode: ProjectWorkMode =
         tpl?.workMode ||
-        (category === 'Personaje'
+        (category === 'Personaje' || category === 'Portrait'
           ? 'fighter'
-          : category === 'Stage'
+          : category === 'Stage' || category === 'Tileset'
           ? 'stage'
-          : category === 'HUD'
-          ? 'hud_ui'
+          : category === 'Animation' || category === 'Cutscene'
+          ? 'animation'
           : category === 'FX'
           ? 'fx'
-          : category === 'Portrait'
-          ? 'portrait'
-          : category === 'Cutscene'
-          ? 'cutscene'
-          : category === 'Tileset'
-          ? 'tileset'
           : 'custom');
       onCreateProjectConfig({
         name: safeName,

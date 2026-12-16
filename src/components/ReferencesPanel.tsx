@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ImagePlus,
   FolderPlus,
@@ -197,6 +197,20 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
       y: py - worldY * nextZoom,
     });
   };
+
+  const zoomBoardRef = useRef(zoomBoardAroundCenter);
+  zoomBoardRef.current = zoomBoardAroundCenter;
+  useEffect(() => {
+    const surf = boardSurfaceRef.current;
+    if (!surf) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      zoomBoardRef.current(factor, e.clientX, e.clientY);
+    };
+    surf.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => surf.removeEventListener('wheel', onNativeWheel);
+  }, []);
 
   const handlePanelDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer.types.includes('Files')) {
@@ -458,11 +472,6 @@ export const ReferencesPanel: React.FC<ReferencesPanelProps> = ({
           onPointerDown={handleBoardPointerDown}
           onPointerMove={handleBoardPointerMove}
           onPointerUp={handleBoardPointerUp}
-          onWheel={(e) => {
-            e.preventDefault();
-            const factor = e.deltaY < 0 ? 1.12 : 0.89;
-            zoomBoardAroundCenter(factor, e.clientX, e.clientY);
-          }}
         >
           {/* Live World Coordinate Indicator */}
           <div className="absolute bottom-1.5 left-1.5 z-20 px-1.5 py-0.5 rounded bg-slate-950/85 border border-slate-700/70 font-mono text-[9px] text-slate-300 tabular-nums pointer-events-none">

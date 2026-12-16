@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Cpu, Maximize2, X } from 'lucide-react';
+import { AlertTriangle, Cpu, Maximize2, ShieldCheck, X } from 'lucide-react';
 import { AnchorPosition } from '../utils/imageTransforms';
 import { estimateCanvasResources } from '../utils/canvasMemoryEstimator';
+import {
+  AnimationBoundingBoxResult,
+  computeCanvasSizeWithSafetyMargin,
+} from '../utils/smartCanvasEngine';
 
 interface CanvasSizeModalProps {
   isOpen: boolean;
@@ -10,6 +14,12 @@ interface CanvasSizeModalProps {
   currentHeight: number;
   layersCount?: number;
   framesCount?: number;
+  animationBounds?: AnimationBoundingBoxResult;
+  safetyMarginPct?: number;
+  onChangeSafetyMarginPct?: (pct: number) => void;
+  autoExpandOnOverflow?: boolean;
+  onToggleAutoExpandOnOverflow?: (enabled: boolean) => void;
+  onFitToAnimationBounds?: (marginPct: number) => void;
   onApply: (newWidth: number, newHeight: number, anchor: AnchorPosition) => void;
 }
 
@@ -20,6 +30,12 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
   currentHeight,
   layersCount = 1,
   framesCount = 1,
+  animationBounds,
+  safetyMarginPct = 20,
+  onChangeSafetyMarginPct,
+  autoExpandOnOverflow = true,
+  onToggleAutoExpandOnOverflow,
+  onFitToAnimationBounds,
   onApply,
 }) => {
   const [width, setWidth] = useState<number>(currentWidth);
@@ -33,6 +49,18 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
     }
   }, [isOpen, currentWidth, currentHeight]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
+
   const estimate = useMemo(
     () =>
       estimateCanvasResources({
@@ -43,6 +71,17 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
       }),
     [width, height, layersCount, framesCount]
   );
+
+  const recommendedForMargin = useMemo(() => {
+    if (!animationBounds || !animationBounds.hasContent) return null;
+    return computeCanvasSizeWithSafetyMargin(
+      animationBounds.contentW,
+      animationBounds.contentH,
+      safetyMarginPct,
+      16,
+      16
+    );
+  }, [animationBounds, safetyMarginPct]);
 
   if (!isOpen) return null;
 
@@ -60,8 +99,8 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const safeW = Math.max(1, Math.round(width));
-    const safeH = Math.max(1, Math.round(height));
+    const safeW = Math.max(1, Math.min(4096, Math.round(width || 1)));
+    const safeH = Math.max(1, Math.min(4096, Math.round(height || 1)));
     if (safeW > 0 && safeH > 0) {
       onApply(safeW, safeH, anchor);
       onClose();
@@ -70,11 +109,11 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[170] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-[#141724] border border-[#2b334a] rounded-xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div className="bg-[#141724] border border-[#2b334a] rounded-xl w-full max-w-md shadow-2xl overflow-hidden max-h-[92vh] overflow-y-auto">
         <div className="px-5 py-3.5 border-b border-[#252c3f] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Maximize2 className="w-4 h-4 text-amber-400" />
-            <h3 className="text-sm font-bold text-slate-100">Tamaño de Lienzo (Sin límite artificial)</h3>
+            <h3 className="text-sm font-bold text-slate-100">Tamaño de Lienzo Adaptable</h3>
           </div>
           <button
             type="button"
@@ -92,8 +131,12 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
               <input
                 type="number"
                 min={1}
+                max={4096}
                 value={width}
-                onChange={(e) => setWidth(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setWidth(Number.isFinite(parsed) ? Math.max(1, Math.min(4096, parsed)) : 1);
+                }}
                 className="w-full bg-[#1b1f2e] border border-[#2c354a] rounded p-2 text-slate-200 font-mono tabular-nums focus:border-amber-400 focus:outline-none"
               />
             </div>
@@ -102,11 +145,83 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
               <input
                 type="number"
                 min={1}
+                max={4096}
                 value={height}
-                onChange={(e) => setHeight(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                onChange={(e) => {
+                  const parsed = parseInt(e.target.value, 10);
+                  setHeight(Number.isFinite(parsed) ? Math.max(1, Math.min(4096, parsed)) : 1);
+                }}
                 className="w-full bg-[#1b1f2e] border border-[#2c354a] rounded p-2 text-slate-200 font-mono tabular-nums focus:border-amber-400 focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Animation Bounding Box & Safety Margin */}
+          <div className="p-3 rounded-lg bg-[#10131e] border border-[#252d43] space-y-2.5 text-[11px]">
+            <div className="flex items-center justify-between text-slate-200 font-semibold">
+              <span className="flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Bounding Box de Animación
+              </span>
+              {animationBounds?.hasContent && (
+                <span className="font-mono text-[10px] text-emerald-300 tabular-nums">
+                  {animationBounds.contentW} × {animationBounds.contentH} px ({framesCount} f)
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-slate-400">Margen de seguridad:</span>
+              <div className="flex items-center gap-1">
+                {[10, 20, 30].map((pct) => {
+                  const active = safetyMarginPct === pct;
+                  return (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => onChangeSafetyMarginPct?.(pct)}
+                      className={`px-2 py-1 rounded text-[10px] font-mono font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-[#171c2b] border-[#29324a] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {recommendedForMargin && onFitToAnimationBounds && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[10px] text-slate-400 font-mono tabular-nums">
+                  Recomendado: {recommendedForMargin.width} × {recommendedForMargin.height} px
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onFitToAnimationBounds(safetyMarginPct);
+                    onClose();
+                  }}
+                  className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-[10px] cursor-pointer transition-colors"
+                >
+                  Ajustar a Animación
+                </button>
+              </div>
+            )}
+
+            {onToggleAutoExpandOnOverflow && (
+              <label className="flex items-center gap-2 pt-1 border-t border-[#1e2538] text-[10px] text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoExpandOnOverflow}
+                  onChange={(e) => onToggleAutoExpandOnOverflow(e.target.checked)}
+                  className="accent-emerald-400"
+                />
+                <span>Expandir lienzo automáticamente si una animación supera los límites</span>
+              </label>
+            )}
           </div>
 
           {/* Anchor 3x3 Selector */}
@@ -191,4 +306,5 @@ export const CanvasSizeModal: React.FC<CanvasSizeModalProps> = ({
     </div>
   );
 };
+
 

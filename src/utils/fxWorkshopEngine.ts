@@ -26,6 +26,7 @@ import {
   synthesizeRocksFrames,
   synthesizeSmearFrames,
 } from './fxLabSuiteEngine';
+import { bakePixelFxEffectToFrames } from './pixelFxEngine';
 
 // =========================================================
 // INTERNAL DETERMINISTIC HELPERS
@@ -293,6 +294,7 @@ export const DEFAULT_FX_MORPHOLOGY: FxMorphologyConfig = {
   topHeight: 100,
   bottomHeight: 100,
   overallHeight: 100,
+  symmetryMode: 'none',
 };
 
 export const DEFAULT_FX_DEFORMERS: FxDeformerConfig = {
@@ -300,12 +302,21 @@ export const DEFAULT_FX_DEFORMERS: FxDeformerConfig = {
   wave: 0,
   curvature: 0,
   twist: 0,
+  rupture: 0,
   noise: 0,
   turbulence: 0,
   distortion: 0,
+  erosion: 0,
+  wear: 0,
   vortex: 0,
   expansion: 0,
   contraction: 0,
+  vibration: 0,
+  rotX: 0,
+  rotY: 0,
+  rotZ: 0,
+  organicMode: false,
+  directionMode: 'vertical',
   visualSpeed: 100,
   agitation: 20,
   intensity: 100,
@@ -327,7 +338,8 @@ export function isMorphologyActive(m: FxMorphologyConfig): boolean {
     m.bottomWidth !== 100 ||
     m.topHeight !== 100 ||
     m.bottomHeight !== 100 ||
-    m.overallHeight !== 100
+    m.overallHeight !== 100 ||
+    (m.symmetryMode !== undefined && m.symmetryMode !== 'none')
   );
 }
 
@@ -337,20 +349,29 @@ export function isDeformersActive(d: FxDeformerConfig): boolean {
     d.wave !== 0 ||
     d.curvature !== 0 ||
     d.twist !== 0 ||
+    d.rupture !== 0 ||
     d.noise !== 0 ||
     d.turbulence !== 0 ||
     d.distortion !== 0 ||
+    d.erosion !== 0 ||
+    d.wear !== 0 ||
     d.vortex !== 0 ||
     d.expansion !== 0 ||
     d.contraction !== 0 ||
+    d.vibration !== 0 ||
+    d.rotX !== 0 ||
+    d.rotY !== 0 ||
+    d.rotZ !== 0 ||
+    d.organicMode ||
     d.agitation > 0 ||
     d.flow > 0
   );
 }
 
 /**
- * Applies independent morphology profile (topWidth / midWidth / bottomWidth, topHeight / bottomHeight / overallHeight,
- * volume, thickness) and all 9 visual deformers + visual velocity cleanly via crisp inverse nearest-neighbor sampling.
+ * Applies independent morphology profile, 3D rotation (X/Y/Z), organic/direction warps,
+ * and all deformers (wave, curvature, twist, rupture, noise, turbulence, distortion,
+ * erosion, wear, vortex, expansion, contraction, vibration) cleanly via inverse sampling.
  */
 export function applyMorphologyAndDeformersToGrid(
   src: (string | null)[][],
@@ -373,14 +394,38 @@ export function applyMorphologyAndDeformersToGrid(
 
   const speed = def.visualSpeed / 100;
   const dIntensity = def.intensity / 100;
-  const dirRad = (def.directionDeg * Math.PI) / 180;
+
+  // Direction mode overrides / augments direction angle
+  const effectiveDirDeg =
+    def.directionMode === 'vertical'
+      ? 270
+      : def.directionMode === 'horizontal'
+      ? 0
+      : def.directionDeg;
+  const dirRad = (effectiveDirDeg * Math.PI) / 180;
   const flowPhase = phase * Math.PI * 2 * speed;
   const flowShift = (def.flow / 100) * Math.sin(flowPhase) * minDim * 0.08;
   const agitAmp = (def.agitation / 100) * dIntensity;
 
+  // 3D rotation cosines/sines (clamped foreshortening to keep crisp visibility)
+  const radX = ((def.rotX || 0) * Math.PI) / 180;
+  const radY = ((def.rotY || 0) * Math.PI) / 180;
+  const radZ = ((def.rotZ || 0) * Math.PI) / 180;
+  const scaleY3D = Math.max(0.22, Math.abs(Math.cos(radX)));
+  const scaleX3D = Math.max(0.22, Math.abs(Math.cos(radY)));
+  const flipX = Math.cos(radY) < 0 ? -1 : 1;
+  const flipY = Math.cos(radX) < 0 ? -1 : 1;
+  const skew3D = Math.sin(radX) * Math.sin(radY) * 0.35;
+  const cosZ = Math.cos(-radZ);
+  const sinZ = Math.sin(-radZ);
+
+  // Vibration micro-offset per frame
+  const vibAmp = ((def.vibration || 0) / 100) * Math.max(1, minDim * 0.05) * dIntensity;
+  const vibX = vibAmp > 0 ? (hash2d(Math.round(phase * 31), 17, def.seed) - 0.5) * 2 * vibAmp : 0;
+  const vibY = vibAmp > 0 ? (hash2d(Math.round(phase * 31), 53, def.seed) - 0.5) * 2 * vibAmp : 0;
+
   for (let y = 0; y < h; y++) {
     const ny = (y - cy) / Math.max(1, cy); // -1 (top) .. 0 (mid) .. +1 (bottom)
-    // Piecewise quadratic width profile: topWidth (-1), midWidth (0), bottomWidth (+1)
     let localWidthScale = 1;
     let localHeightScale = 1;
 
@@ -402,12 +447,25 @@ export function applyMorphologyAndDeformersToGrid(
     }
 
     for (let x = 0; x < w; x++) {
-      let sx = (x - cx) / localWidthScale;
-      let sy = (y - cy) / localHeightScale;
+      let lx = x - cx + vibX;
+      let ly = y - cy + vibY;
+
+      // Apply inverse 3D Rotation (Z first, then X/Y foreshortening + perspective tilt)
+      if (defOn && (def.rotX !== 0 || def.rotY !== 0 || def.rotZ !== 0)) {
+        const rzX = lx * cosZ - ly * sinZ;
+        const rzY = lx * sinZ + ly * cosZ;
+        const persp = 1 + (rzY / Math.max(1, cy)) * Math.sin(radX) * 0.22;
+        lx = ((rzX * flipX) / scaleX3D) * persp + rzY * skew3D;
+        ly = ((rzY * flipY) / scaleY3D) * persp;
+      }
+
+      let sx = lx / localWidthScale;
+      let sy = ly / localHeightScale;
 
       if (defOn) {
         const r = Math.hypot(sx, sy);
         const normR = r / Math.max(1, minDim * 0.5);
+        const ang = Math.atan2(sy, sx);
 
         // 1. Expansion / Contraction (radial zoom)
         const radialZoom = Math.max(
@@ -417,12 +475,16 @@ export function applyMorphologyAndDeformersToGrid(
         sx /= radialZoom;
         sy /= radialZoom;
 
-        // 2. Twist (Torsión) & Vortex (Vórtice)
+        // 2. Twist (Torcedura) & Vortex (Vórtice) & Direction Mode (Radial / Spiral)
+        let dirSpin = 0;
+        if (def.directionMode === 'spiral') {
+          dirSpin = normR * 1.15 - flowPhase * 0.35;
+        }
         const twistRad = ((def.twist / 100) * 2.2 * (sy / Math.max(1, cy))) * dIntensity;
         const vortexRad =
           ((def.vortex / 100) * 2.6 * Math.exp(-normR * 1.15) * (0.75 + 0.25 * Math.sin(flowPhase))) *
           dIntensity;
-        const totalSpin = twistRad + vortexRad;
+        const totalSpin = twistRad + vortexRad + dirSpin;
         if (Math.abs(totalSpin) > 0.001) {
           const cs = Math.cos(totalSpin);
           const sn = Math.sin(totalSpin);
@@ -432,10 +494,21 @@ export function applyMorphologyAndDeformersToGrid(
           sy = ry;
         }
 
+        // Radial direction expansion ripple when directionMode === 'radial'
+        if (def.directionMode === 'radial') {
+          const radPull = Math.sin(normR * 6 - flowPhase) * minDim * 0.03 * (0.4 + def.flow / 100);
+          sx += Math.cos(ang) * radPull;
+          sy += Math.sin(ang) * radPull;
+        }
+
         // 3. Curvature (Curvatura parabolic bend)
         if (def.curvature !== 0) {
           const bend = (def.curvature / 100) * minDim * 0.36 * dIntensity;
-          sx -= ny * ny * bend;
+          if (def.directionMode === 'horizontal') {
+            sy -= ((x - cx) / Math.max(1, cx)) ** 2 * bend;
+          } else {
+            sx -= ny * ny * bend;
+          }
         }
 
         // 4. Wave (Ondulación)
@@ -445,7 +518,27 @@ export function applyMorphologyAndDeformersToGrid(
           sy += Math.cos((x / Math.max(1, w)) * 4.2 + flowPhase * 0.8) * amp * 0.35;
         }
 
-        // 5. Noise (Ruido) & Turbulence (Turbulencia) & Distortion (Distorsión)
+        // 5. Modo Orgánico (ribbons & rounded curve flow ideal for Fire/Smoke/Plasma/Energy/Water)
+        if (def.organicMode) {
+          const orgN = smoothNoise(x * 0.11 + Math.cos(dirRad) * flowPhase * 0.6, y * 0.11 + Math.sin(dirRad) * flowPhase * 0.6, def.seed + 111);
+          const orgShift = (orgN - 0.5) * minDim * 0.11;
+          sx += orgShift + Math.sin(y * 0.18 + phase * 4) * 1.1;
+          sy += (smoothNoise(x * 0.14, y * 0.14 - flowPhase * 0.5, def.seed + 211) - 0.5) * minDim * 0.09;
+        }
+
+        // 6. Ruptura (Fracture split lines breaking continuous silhouettes into chunks)
+        if ((def.rupture || 0) > 0) {
+          const rupAmt = (def.rupture / 100) * dIntensity;
+          const band = Math.sin((sx * 0.18 + sy * 0.24) + smoothNoise(x * 0.12, y * 0.12, def.seed + 303) * 4.2);
+          if (Math.abs(band) < 0.14 + rupAmt * 0.18) {
+            continue; // open fracture fissure gap
+          }
+          const sideSign = band >= 0 ? 1 : -1;
+          sx += sideSign * rupAmt * minDim * 0.06;
+          sy -= sideSign * rupAmt * minDim * 0.04;
+        }
+
+        // 7. Noise (Ruido) & Turbulence (Turbulencia) & Distortion (Distorsión)
         if (def.noise > 0 || def.turbulence > 0 || def.distortion > 0 || agitAmp > 0) {
           const n1 = smoothNoise(x * 0.16 + Math.cos(dirRad) * flowPhase, y * 0.16 + Math.sin(dirRad) * flowPhase, def.seed);
           const n2 = smoothNoise(x * 0.32 - Math.sin(dirRad) * flowPhase * 1.4, y * 0.32 + Math.cos(dirRad) * flowPhase * 1.4, def.seed + 77);
@@ -459,7 +552,7 @@ export function applyMorphologyAndDeformersToGrid(
           sy += jitterY + microAgit;
         }
 
-        // 6. Visual Flow drift along directionDeg
+        // 8. Visual Flow drift along directionDeg
         if (def.flow > 0) {
           sx -= Math.cos(dirRad) * flowShift;
           sy -= Math.sin(dirRad) * flowShift;
@@ -469,15 +562,67 @@ export function applyMorphologyAndDeformersToGrid(
       const ix = Math.round(cx + sx);
       const iy = Math.round(cy + sy);
       if (ix >= 0 && ix < w && iy >= 0 && iy < h) {
-        out[y][x] = src[iy][ix];
+        const px = src[iy][ix];
+        if (!px) continue;
+
+        // 9. Erosión & Desgaste (carves pitted cavities and chips silhouette edges)
+        if (defOn && ((def.erosion || 0) > 0 || (def.wear || 0) > 0)) {
+          const isEdge =
+            ix === 0 ||
+            ix === w - 1 ||
+            iy === 0 ||
+            iy === h - 1 ||
+            !src[iy - 1]?.[ix] ||
+            !src[iy + 1]?.[ix] ||
+            !src[iy]?.[ix - 1] ||
+            !src[iy]?.[ix + 1];
+
+          if ((def.erosion || 0) > 0) {
+            const eroN = smoothNoise(x * 0.28, y * 0.28, def.seed + 509);
+            const eroBias = isEdge ? 0.34 : 0.08;
+            if (eroN < ((def.erosion / 100) * 0.42 + eroBias * (def.erosion / 100)) * dIntensity) {
+              continue;
+            }
+          }
+
+          if ((def.wear || 0) > 0) {
+            const chip = hash2d(x, y, def.seed + 881);
+            if (isEdge && chip < (def.wear / 100) * 0.58 * dIntensity) {
+              continue;
+            }
+          }
+        }
+
+        out[y][x] = px;
       }
     }
   }
 
-  // Volume dilation pass if morph.volume > 15
+  // Organic smoothing / Volume dilation pass
+  let result = out;
+  if (defOn && def.organicMode) {
+    const smoothed = result.map((row) => [...row]);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const c = result[y][x];
+        const up = result[y - 1][x];
+        const dn = result[y + 1][x];
+        const lf = result[y][x - 1];
+        const rt = result[y][x + 1];
+        const countN = (up ? 1 : 0) + (dn ? 1 : 0) + (lf ? 1 : 0) + (rt ? 1 : 0);
+        if (!c && countN >= 3) {
+          smoothed[y][x] = up || dn || lf || rt;
+        } else if (c && countN === 0) {
+          smoothed[y][x] = null; // remove isolated single stray pixel in organic mode
+        }
+      }
+    }
+    result = smoothed;
+  }
+
   if (morphOn && morph.volume > 15) {
     const passes = morph.volume > 65 ? 2 : 1;
-    let current = out;
+    let current = result;
     for (let p = 0; p < passes; p++) {
       const dilated = current.map((row) => [...row]);
       for (let y = 1; y < h - 1; y++) {
@@ -489,10 +634,36 @@ export function applyMorphologyAndDeformersToGrid(
       }
       current = dilated;
     }
-    return current;
+    result = current;
   }
 
-  return out;
+  const sym = morph.symmetryMode || 'none';
+  if (morphOn && sym !== 'none') {
+    const symOut = result.map((row) => [...row]);
+    if (sym === 'horizontal' || sym === 'quad') {
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < Math.floor(w / 2); x++) {
+          const rx = w - 1 - x;
+          const chosen = symOut[y][x] || symOut[y][rx];
+          symOut[y][x] = chosen;
+          symOut[y][rx] = chosen;
+        }
+      }
+    }
+    if (sym === 'vertical' || sym === 'quad') {
+      for (let y = 0; y < Math.floor(h / 2); y++) {
+        const ry = h - 1 - y;
+        for (let x = 0; x < w; x++) {
+          const chosen = symOut[y][x] || symOut[ry][x];
+          symOut[y][x] = chosen;
+          symOut[ry][x] = chosen;
+        }
+      }
+    }
+    return symOut;
+  }
+
+  return result;
 }
 
 // =========================================================
@@ -575,13 +746,16 @@ export function synthesizeAuraFrames(
   width: number,
   height: number
 ): SynthesizedAuraFrame[] {
-  const w = Math.max(12, Math.min(256, Math.round(width)));
-  const h = Math.max(12, Math.min(256, Math.round(height)));
+  const w = Math.max(12, Math.min(512, Math.round(width)));
+  const h = Math.max(12, Math.min(512, Math.round(height)));
   const count = Math.max(1, Math.min(32, Math.round(frameCount)));
   const cx = w * 0.5;
-  const baseY = h * 0.88;
-  const maxH = h * 0.78 * (cfg.height / 100);
-  const baseHalfW = w * 0.3;
+  const maxWidthScale = Math.max(cfg.bottomWidth, cfg.midWidth, cfg.topWidth, 100) / 100;
+  const heightRatio = Math.max(0.4, cfg.height / 100);
+  const rawMaxH = h * 0.68 * heightRatio;
+  const maxH = Math.min(h * 0.84, rawMaxH);
+  const baseY = Math.min(h - 3, h * 0.86);
+  const baseHalfW = (w * 0.28) / Math.max(1, maxWidthScale > 1.35 ? 1.15 : 1);
   const speed = cfg.speed / 100;
   const turb = cfg.turbulence / 100;
   const frames: SynthesizedAuraFrame[] = [];
@@ -2138,6 +2312,24 @@ export function renderRecipePreviewFrames(
     rawFrames = synthesizeParticleFrames(recipe.particleConfig, frameCount, width, height);
   } else if (recipe.source === 'smears' && recipe.smearConfig) {
     rawFrames = synthesizeSmearFrames(recipe.smearConfig, frameCount, width, height);
+  } else if (recipe.source === 'pixelfx' && recipe.pixelFxConfig) {
+    const bakedPx = bakePixelFxEffectToFrames({
+      effectId: recipe.pixelFxConfig.effectId,
+      frameCount,
+      targetWidth: width,
+      targetHeight: height,
+      scalePct: recipe.pixelFxConfig.scalePct ?? 100,
+      seed: recipe.pixelFxConfig.seed,
+      palette: recipe.pixelFxConfig.palette,
+      lightStrength: recipe.pixelFxConfig.lightStrength ?? 1,
+      flip: Boolean(recipe.pixelFxConfig.flip),
+      angleDeg: recipe.pixelFxConfig.angleDeg ?? 0,
+      speedMultiplier: recipe.pixelFxConfig.speedMultiplier ?? 1,
+      autoExpandCanvas: recipe.pixelFxConfig.autoExpandCanvas ?? true,
+      engineMode: recipe.pixelFxConfig.engineMode || 'auto',
+      palettePolicy: recipe.palettePolicy,
+    });
+    rawFrames = bakedPx.frames;
   } else if (recipe.source === 'fluids') {
     rawFrames = bakeFluidFrames(recipe.fluidConfig || DEFAULT_FLUID_CONFIG, frameCount, width, height);
   } else {

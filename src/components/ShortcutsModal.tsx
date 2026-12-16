@@ -152,7 +152,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     a.href = url;
     a.download = format === 'json' ? 'pixelclash_shortcuts.json' : 'pixelclash_shortcuts.pcsshortcuts';
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleImport = (e: React.ChangeEvent<HTMLInputElement>) => {

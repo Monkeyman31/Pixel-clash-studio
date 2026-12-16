@@ -61,6 +61,7 @@ import {
 } from 'lucide-react';
 import { 
   ActionTag, 
+  AnimationClip,
   AssetCategory,
   AssetLibraryItem,
   BrushSettings,
@@ -69,13 +70,14 @@ import {
   CameraShakeConfig,
   CombatFxConfig,
   DitherConfig,
-  DummiePose,
-  DummiePoseTransferOptions,
   DummyOpponent,
   EditableFxRecipe,
   EyedropperConfig,
+  FightingControlBindings,
   FightingGameProfileId,
+  FightingMovementConfig,
   Frame,
+  FxStudioWorkspaceTab,
   GradientConfig,
   GroundConfig,
   GuidesConfig,
@@ -88,8 +90,8 @@ import {
   LayerGroup,
   LayerKeyframe,
   LayerMaskType,
+  LayerReferenceConfig,
   LayerType,
-  MotionTransferOptions,
   ReferenceAnalysisLayerCommitPayload,
   OnionSkinConfig,
   PalettePreset,
@@ -113,7 +115,8 @@ import {
   TransformActionId,
   TransformParameters,
   VectorPath,
-  VectorToolConfig
+  VectorToolConfig,
+  WorkModeVisualPreferences,
 } from '../types';
 import {
   DEFAULT_MINI_ZONES,
@@ -167,14 +170,11 @@ import { DEFAULT_EYEDROPPER_CONFIG } from '../utils/eyedropperEngine';
 import { StudioSlider } from './StudioSlider';
 import { CustomBrushPreset } from '../utils/customBrushStorage';
 import { AiStudioHub } from './AiStudioHub';
-import { DummieStudioPanel } from './DummieStudioPanel';
 import { ReferenceAnalysisPanel } from './ReferenceAnalysisPanel';
-import { MotionTransferPanel } from './MotionTransferPanel';
-import { InbetweensPanel } from './InbetweensPanel';
-import { ImportedReferenceSession } from '../utils/dummieReferenceEngine';
-import { createPresetDummiePose } from '../utils/dummie25dEngine';
+import { ImportedReferenceSession } from '../utils/referenceAnalysisEngine';
 import { HudStyleStudioPanel } from './HudStyleStudioPanel';
 import { StageBuilderPanel } from './StageBuilderPanel';
+import type { SaveAsAssetDraft } from './SaveAsAssetModal';
 
 interface RightSidebarProps {
   // Palettes & Color
@@ -258,11 +258,17 @@ interface RightSidebarProps {
   onUpdateFrameAdvantage?: (onHit: number, onBlock: number) => void;
   combatTestActive?: boolean;
   onToggleCombatTest?: () => void;
+  combatControls?: FightingControlBindings;
+  onChangeCombatControls?: (next: FightingControlBindings) => void;
+  combatMovement?: FightingMovementConfig;
+  onChangeCombatMovement?: (next: FightingMovementConfig) => void;
+  onFightingTestInputLockChange?: (locked: boolean) => void;
   // Canvas & Combat
   currentFrame: Frame;
   canvasWidth: number;
   canvasHeight: number;
-  // Action Tags (kept optional for legacy file load compatibility)
+  // Action Tags & Clips
+  clips?: AnimationClip[];
   actionTags?: ActionTag[];
   onCreateActionTag?: (name: string, category: any, color: string) => void;
   onDeleteActionTag?: (tagId: string) => void;
@@ -320,6 +326,7 @@ interface RightSidebarProps {
   assetFolders?: string[];
   onCreateAssetFolder?: (folderName: string) => void;
   onInsertLibraryItem?: (item: AssetLibraryItem, mode: 'stamp' | 'new_layer', dropX?: number, dropY?: number) => void;
+  onInsertBundle?: (items: AssetLibraryItem[], bundleName: string) => void;
   onSaveCurrentLayerToLibrary?: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
   onSaveSelectionToLibrary?: (name: string, category: AssetCategory, folder?: string, tags?: string[]) => void;
   onAddUploadedLibraryItem?: (item: AssetLibraryItem) => void;
@@ -493,6 +500,9 @@ interface RightSidebarProps {
   // Project Work Modes & FX Studio
   workMode?: ProjectWorkMode;
   onChangeWorkMode?: (mode: ProjectWorkMode) => void;
+  workModeVisualPrefs?: WorkModeVisualPreferences;
+  onOpenWorkModePreferences?: () => void;
+  onOpenImportReference?: () => void;
   stageParallaxConfig?: StageParallaxConfig;
   onChangeStageParallaxConfig?: (next: StageParallaxConfig) => void;
   onUpdateLayerParallaxSpeed?: (layerIndex: number, speed: number) => void;
@@ -501,7 +511,7 @@ interface RightSidebarProps {
   onCreateSuggestedModeLayers?: (mode: ProjectWorkMode) => void;
   onApplyModeGuides?: (mode: ProjectWorkMode) => void;
   onInsertModeTemplate?: (templateId: string) => void;
-  onOpenFxStudio?: (tab?: 'generator' | 'lab' | 'library', recipe?: EditableFxRecipe | null) => void;
+  onOpenFxStudio?: (tab?: 'generator' | 'lab' | 'library' | FxStudioWorkspaceTab, recipe?: EditableFxRecipe | null) => void;
   lastGeneratedFxRecipe?: EditableFxRecipe | null;
   onOpenModeExportModal?: () => void;
   // Perspective & Guides sync for Stage Mode
@@ -517,34 +527,33 @@ interface RightSidebarProps {
   onCaptureTileFromCanvas?: (tileSize: number) => (string | null)[][] | null;
   activeFightingProfile?: FightingGameProfileId;
   onApplyFightingProfile?: (id: FightingGameProfileId) => void;
+  showProfileGuides?: boolean;
+  onToggleProfileGuides?: (show: boolean) => void;
   onAddStageRoleLayer?: (role: StageBuilderRole) => void;
   onFocusTilesetsPanel?: () => void;
   onStudioNotify?: (msg: string) => void;
   onOpenVisualHelp?: (helpId: string) => void;
-  dummiePose?: DummiePose;
-  onChangeDummiePose?: (next: DummiePose, commitHistory?: boolean) => void;
-  onTransferDummiePoseToCharacter?: (
-    targetPoses: DummiePose[],
-    options: DummiePoseTransferOptions
-  ) => void;
   sharedRefSession?: ImportedReferenceSession | null;
   onChangeSharedRefSession?: (next: ImportedReferenceSession | null) => void;
   sharedActiveRefIndex?: number;
   onChangeSharedActiveRefIndex?: (idx: number) => void;
-  sharedPoseA?: DummiePose;
-  sharedPoseB?: DummiePose;
-  onChangeSharedPoseA?: (next: DummiePose) => void;
-  onChangeSharedPoseB?: (next: DummiePose) => void;
-  onCommitMotionTransferFrames?: (
-    items: { pose: DummiePose; delayMs: number; name: string }[],
-    options: MotionTransferOptions
-  ) => void;
-  onCommitInbetweenFrames?: (
-    framesData: { pose: DummiePose; durationMs: number; name: string; grid?: (string | null)[][] }[]
-  ) => void;
   onCommitAnalysisLayers?: (payload: ReferenceAnalysisLayerCommitPayload) => void;
+  onSendRefSessionToReferenceLayer?: (session: ImportedReferenceSession) => void;
+  onOpenAddReferenceLayerModal?: () => void;
+  onCreateLayerReferenceGroup?: () => void;
+  onUpdateLayerReferenceConfig?: (layerIndex: number, patch: Partial<LayerReferenceConfig>) => void;
   onCommitStudioGeneratedLayers?: (payload: StudioGeneratedLayerCommitPayload) => void;
+  onSendStageReferenceLayer?: (
+    name: string,
+    grid: (string | null)[][],
+    roleLabel?: string
+  ) => void;
+  onRequestSaveAsset?: (draft: SaveAsAssetDraft) => void;
+  onRequestSaveLayerAsAsset?: (layerIndex: number) => void;
+  onRequestSaveFxAsAsset?: (layerIndex: number) => void;
+  onRequestSaveGroupAsAsset?: (groupId: string) => void;
   onFocusPanel?: (id: RightPanelId) => void;
+  focusedPanelSignal?: { id: RightPanelId; nonce: number } | null;
   miniZones?: MiniZoneConfig[];
   onChangeMiniZones?: (next: MiniZoneConfig[]) => void;
 }
@@ -558,10 +567,7 @@ const PANEL_ICONS: Record<RightPanelId, React.FC<{ className?: string; style?: R
   colorwheel: Palette,
   symmetry: FlipHorizontal,
   layers: Layers,
-  dummie: Accessibility,
   ref_analysis: Scan,
-  motion_transfer: Wand2,
-  inbetweens: Film,
   references: ImagePlus,
   filters: SlidersHorizontal,
   library: FolderHeart,
@@ -671,9 +677,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onUpdateFrameAdvantage,
   combatTestActive = false,
   onToggleCombatTest,
+  combatControls,
+  onChangeCombatControls,
+  combatMovement,
+  onChangeCombatMovement,
+  onFightingTestInputLockChange,
   currentFrame,
   canvasWidth,
   canvasHeight,
+  clips = [],
   actionTags = [],
   currentFrameIndex,
   frames,
@@ -716,6 +728,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   assetFolders = ['General', 'Mis Uploads', 'Sonidos'],
   onCreateAssetFolder,
   onInsertLibraryItem,
+  onInsertBundle,
   onSaveCurrentLayerToLibrary,
   onSaveSelectionToLibrary,
   onAddUploadedLibraryItem,
@@ -855,6 +868,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onUiContextFocus,
   workMode = 'fighter',
   onChangeWorkMode,
+  workModeVisualPrefs,
+  onOpenWorkModePreferences,
+  onOpenImportReference,
   stageParallaxConfig = DEFAULT_STAGE_PARALLAX_CONFIG,
   onChangeStageParallaxConfig,
   onUpdateLayerParallaxSpeed,
@@ -877,35 +893,35 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onCaptureTileFromCanvas,
   activeFightingProfile = 'custom',
   onApplyFightingProfile,
+  showProfileGuides = false,
+  onToggleProfileGuides,
   onAddStageRoleLayer,
   onFocusTilesetsPanel,
   onStudioNotify,
   onOpenVisualHelp,
-  dummiePose,
-  onChangeDummiePose,
-  onTransferDummiePoseToCharacter,
   sharedRefSession,
   onChangeSharedRefSession,
   sharedActiveRefIndex = 0,
   onChangeSharedActiveRefIndex,
-  sharedPoseA,
-  sharedPoseB,
-  onChangeSharedPoseA,
-  onChangeSharedPoseB,
-  onCommitMotionTransferFrames,
-  onCommitInbetweenFrames,
   onCommitAnalysisLayers,
+  onSendRefSessionToReferenceLayer,
+  onOpenAddReferenceLayerModal,
+  onCreateLayerReferenceGroup,
+  onUpdateLayerReferenceConfig,
   onCommitStudioGeneratedLayers,
+  onSendStageReferenceLayer,
+  onRequestSaveAsset,
+  onRequestSaveLayerAsAsset,
+  onRequestSaveFxAsAsset,
+  onRequestSaveGroupAsAsset,
   onFocusPanel,
+  focusedPanelSignal,
   miniZones,
   onChangeMiniZones,
 }) => {
   const workModeCompositeGrid = useMemo(
-    () =>
-      workMode === 'tileset'
-        ? compositeFrame(currentFrame, canvasWidth, canvasHeight)
-        : createEmptyGrid(canvasWidth, canvasHeight),
-    [workMode, currentFrame, canvasWidth, canvasHeight]
+    () => compositeFrame(currentFrame, canvasWidth, canvasHeight),
+    [currentFrame, canvasWidth, canvasHeight]
   );
 
   // Stacked, reorderable, collapsible panels configuration (fallback if uncontrolled)
@@ -1139,6 +1155,25 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (!focusedPanelSignal) return;
+    const targetId = focusedPanelSignal.id;
+    setOpenMiniFlyoutId((prev) => (prev && prev !== targetId ? null : prev));
+    const targetPanel = panelOrder.find((p) => p.id === targetId);
+    if (targetPanel?.dock === 'left-main' || targetPanel?.dock === 'right-main') {
+      setHoverRevealedZone(targetPanel.dock);
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const card = workspaceRef.current?.querySelector(
+        `[data-dock-card="${targetId}"], [data-panel-id="${targetId}"]`
+      ) as HTMLElement | null;
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusedPanelSignal, panelOrder]);
 
   const getMaxHorizontalDockHeight = useCallback(
     (zone: 'top' | 'bottom') => {
@@ -2063,6 +2098,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onDuplicateGroupToAllFrames={onDuplicateGroupToAllFrames}
                       performanceMode={performanceMode}
                       onOpenVisualHelp={onOpenVisualHelp}
+                      onOpenAddReferenceLayerModal={onOpenAddReferenceLayerModal}
+                      onCreateLayerReferenceGroup={onCreateLayerReferenceGroup}
+                      onUpdateLayerReferenceConfig={onUpdateLayerReferenceConfig}
+                      onRequestSaveLayerAsAsset={onRequestSaveLayerAsAsset}
+                      onRequestSaveFxAsAsset={onRequestSaveFxAsAsset}
+                      onRequestSaveGroupAsAsset={onRequestSaveGroupAsAsset}
                     />
                     </div>
                   )}
@@ -2195,143 +2236,24 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   )}
 
                   {/* ========================================================= */}
-                  {/* PANEL 4A: DUMMIE 2.5D & TRANSFERENCIA DE POSES            */}
+                  {/* PANEL 4A: ANÁLISIS AVANZADO DE REFERENCIAS                */}
                   {/* ========================================================= */}
-                  {panel.id === 'dummie' && dummiePose && onChangeDummiePose && (
-                    <DummieStudioPanel
-                      pose={dummiePose}
-                      onChangePose={onChangeDummiePose}
-                      onTransferPoseToCharacter={(poses, opts) =>
-                        onTransferDummiePoseToCharacter?.(poses, opts)
-                      }
-                      onStudioNotify={onStudioNotify}
-                      activeLayerName={layers[currentLayerIndex]?.name || 'Capa Activa'}
-                      hasActiveCharacterPixels={Boolean(
-                        layers[currentLayerIndex]?.pixels?.some((row) => row?.some(Boolean)) ||
-                          layers[currentLayerIndex]?.tiledStoreId
-                      )}
-                      layers={layers}
-                      currentLayerIndex={currentLayerIndex}
-                      canvasWidth={canvasWidth}
-                      canvasHeight={canvasHeight}
-                      animationFps={fps}
-                      sharedRefSession={sharedRefSession}
-                      onChangeSharedRefSession={onChangeSharedRefSession}
-                      sharedActiveRefIndex={sharedActiveRefIndex}
-                      onChangeSharedActiveRefIndex={onChangeSharedActiveRefIndex}
-                      sharedPoseA={sharedPoseA}
-                      sharedPoseB={sharedPoseB}
-                      onChangeSharedPoseA={onChangeSharedPoseA}
-                      onChangeSharedPoseB={onChangeSharedPoseB}
-                      onCommitMotionTransferFrames={onCommitMotionTransferFrames}
-                      onCommitInbetweenFrames={onCommitInbetweenFrames}
-                      onCommitAnalysisLayers={onCommitAnalysisLayers}
-                    />
-                  )}
-
-                  {/* ========================================================= */}
-                  {/* PANEL 4A-1: ANÁLISIS AVANZADO DE REFERENCIAS              */}
-                  {/* ========================================================= */}
-                  {panel.id === 'ref_analysis' && dummiePose && onChangeDummiePose && (
+                  {panel.id === 'ref_analysis' && (
                     <ReferenceAnalysisPanel
-                      dummiePose={dummiePose}
-                      onChangeDummiePose={onChangeDummiePose}
                       refSession={sharedRefSession ?? null}
                       onChangeRefSession={(next) => onChangeSharedRefSession?.(next)}
                       activeRefIndex={sharedActiveRefIndex}
                       onChangeActiveRefIndex={(idx) => onChangeSharedActiveRefIndex?.(idx)}
-                      onSendToMotionTransfer={() => {
-                        onFocusPanel?.('motion_transfer');
-                        onStudioNotify?.('Sesión de referencia enviada a Transferencia de Movimiento.');
-                      }}
-                      onSendPoseToInbetween={(slot, nextPose) => {
-                        if (slot === 'A') onChangeSharedPoseA?.(nextPose);
-                        else onChangeSharedPoseB?.(nextPose);
-                        onFocusPanel?.('inbetweens');
-                        onStudioNotify?.(`Pose ${slot} cargada en Inbetweens.`);
-                      }}
                       canvasWidth={canvasWidth}
                       canvasHeight={canvasHeight}
                       onCommitAnalysisLayers={onCommitAnalysisLayers}
+                      onSendToReferenceLayer={onSendRefSessionToReferenceLayer}
                       onStudioNotify={onStudioNotify}
                     />
                   )}
 
                   {/* ========================================================= */}
-                  {/* PANEL 4A-2: TRANSFERENCIA DE MOVIMIENTO                   */}
-                  {/* ========================================================= */}
-                  {panel.id === 'motion_transfer' && dummiePose && onChangeDummiePose && (
-                    <MotionTransferPanel
-                      dummiePose={dummiePose}
-                      onChangeDummiePose={onChangeDummiePose}
-                      refSession={sharedRefSession ?? null}
-                      onChangeRefSession={(next) => onChangeSharedRefSession?.(next)}
-                      activeRefIndex={sharedActiveRefIndex}
-                      onChangeActiveRefIndex={(idx) => onChangeSharedActiveRefIndex?.(idx)}
-                      layers={layers}
-                      currentLayerIndex={currentLayerIndex}
-                      canvasWidth={canvasWidth}
-                      canvasHeight={canvasHeight}
-                      onCommitMotionTransferFrames={(items, opts) => {
-                        if (onCommitMotionTransferFrames) {
-                          onCommitMotionTransferFrames(items, opts);
-                        } else {
-                          onTransferDummiePoseToCharacter?.(
-                            items.map((i) => i.pose),
-                            {
-                              scope: 'reference_sequence',
-                              preserveSilhouette: true,
-                              pixelCleanOutlines: opts.pixelCleanOutlines,
-                              depthAwareOcclusion: opts.depthAwareOcclusion,
-                              layerNamePrefix: opts.layerNamePrefix,
-                              sourcePose: opts.sourcePose,
-                            }
-                          );
-                        }
-                      }}
-                      onStudioNotify={onStudioNotify}
-                    />
-                  )}
-
-                  {/* ========================================================= */}
-                  {/* PANEL 4A-3: INBETWEENS PROFESIONALES                      */}
-                  {/* ========================================================= */}
-                  {panel.id === 'inbetweens' && dummiePose && onChangeDummiePose && (
-                    <InbetweensPanel
-                      dummiePose={dummiePose}
-                      onChangeDummiePose={onChangeDummiePose}
-                      poseA={sharedPoseA || createPresetDummiePose('idle')}
-                      poseB={sharedPoseB || createPresetDummiePose('attack')}
-                      onChangePoseA={(next) => onChangeSharedPoseA?.(next)}
-                      onChangePoseB={(next) => onChangeSharedPoseB?.(next)}
-                      layers={layers}
-                      currentLayerIndex={currentLayerIndex}
-                      canvasWidth={canvasWidth}
-                      canvasHeight={canvasHeight}
-                      animationFps={fps}
-                      onCommitInbetweenFrames={(framesData) => {
-                        if (onCommitInbetweenFrames) {
-                          onCommitInbetweenFrames(framesData);
-                        } else {
-                          onTransferDummiePoseToCharacter?.(
-                            framesData.map((f) => f.pose),
-                            {
-                              scope: 'reference_sequence',
-                              preserveSilhouette: true,
-                              pixelCleanOutlines: true,
-                              depthAwareOcclusion: true,
-                              layerNamePrefix: 'Inbetween',
-                              sourcePose: sharedPoseA || createPresetDummiePose('idle'),
-                            }
-                          );
-                        }
-                      }}
-                      onStudioNotify={onStudioNotify}
-                    />
-                  )}
-
-                  {/* ========================================================= */}
-                  {/* PANEL 4B: MODO DE TRABAJO & ESTUDIO (8 MODOS)             */}
+                  {/* PANEL 4B: MODO DE TRABAJO & ESTUDIO (5 MODOS)             */}
                   {/* ========================================================= */}
                   {panel.id === 'workmode' && (
                     <WorkModeHubPanel
@@ -2341,6 +2263,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       canvasHeight={canvasHeight}
                       layers={layers}
                       compositeGrid={workModeCompositeGrid}
+                      workModeVisualPrefs={workModeVisualPrefs}
+                      onOpenWorkModePreferences={onOpenWorkModePreferences}
                       stageParallaxConfig={stageParallaxConfig}
                       onChangeStageParallaxConfig={(next) => onChangeStageParallaxConfig?.(next)}
                       onUpdateLayerParallaxSpeed={(idx, speed) => onUpdateLayerParallaxSpeed?.(idx, speed)}
@@ -2358,12 +2282,19 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onOpenGuidesModal={onOpenGuidesModal}
                       activeFightingProfile={activeFightingProfile}
                       onApplyFightingProfile={onApplyFightingProfile}
+                      showProfileGuides={showProfileGuides}
+                      onToggleProfileGuides={onToggleProfileGuides}
                       onAddStageRoleLayer={onAddStageRoleLayer}
                       onSelectTool={onSelectTool}
                       onFocusTilesetsPanel={onFocusTilesetsPanel}
                       onFocusPanel={onFocusPanel}
                       dummyOpponent={dummyOpponent}
                       onChangeDummyOpponent={onChangeDummyOpponent}
+                      isPlaying={isPlaying}
+                      onTogglePlay={onTogglePlay}
+                      onOpenImportReference={onOpenImportReference}
+                      panelConfigs={panelOrder}
+                      onTogglePanelVisible={onTogglePanelVisible}
                     />
                   )}
 
@@ -2378,6 +2309,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onChangeTileToolConfig={onChangeTileToolConfig}
                       onSelectTool={onSelectTool}
                       onCaptureTileFromCanvas={onCaptureTileFromCanvas}
+                      libraryItems={libraryItems}
+                      onRequestSaveAsset={onRequestSaveAsset}
                       onNotify={onStudioNotify}
                     />
                   )}
@@ -2404,7 +2337,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onCaptureTileFromCanvas={onCaptureTileFromCanvas}
                       onSelectTool={onSelectTool}
                       onAddStageRoleLayer={onAddStageRoleLayer}
+                      onSwitchToTilesetsPanel={onFocusTilesetsPanel}
+                      libraryItems={libraryItems}
+                      onCaptureCurrentLayerGrid={() =>
+                        (layers[currentLayerIndex] || layers[0])?.pixels ||
+                        compositeFrame(currentFrame, canvasWidth, canvasHeight)
+                      }
                       onCommitStudioGeneratedLayers={onCommitStudioGeneratedLayers}
+                      onSendStageReferenceLayer={onSendStageReferenceLayer}
+                      onRequestSaveAsset={onRequestSaveAsset}
                       onNotify={onStudioNotify}
                     />
                   )}
@@ -2419,6 +2360,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       canvasWidth={canvasWidth}
                       canvasHeight={canvasHeight}
                       onCommitStudioGeneratedLayers={onCommitStudioGeneratedLayers}
+                      onRequestSaveAsset={onRequestSaveAsset}
                       onNotify={onStudioNotify}
                     />
                   )}
@@ -2599,6 +2541,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       cameraShake={cameraShake}
                       onChangeCameraShake={onChangeCameraShake}
                       onTriggerCameraShakeTest={onTriggerCameraShakeTest}
+                      layerGroups={layerGroups}
+                      clips={clips}
+                      actionTags={actionTags}
+                      libraryItems={libraryItems}
+                      projectName={project?.name}
+                      activeFightingProfile={activeFightingProfile}
+                      combatControls={combatControls}
+                      onChangeCombatControls={onChangeCombatControls}
+                      combatMovement={combatMovement}
+                      onChangeCombatMovement={onChangeCombatMovement}
+                      onFightingTestInputLockChange={onFightingTestInputLockChange}
                     />
                   )}
 
@@ -2630,6 +2583,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       onInsertLibraryItem={(item, mode, dx, dy) =>
                         onInsertLibraryItem?.(item, mode, dx, dy)
                       }
+                      onInsertBundle={onInsertBundle}
                       onSaveCurrentLayerToLibrary={(name, cat, folder, tags) =>
                         onSaveCurrentLayerToLibrary?.(name, cat, folder, tags)
                       }
@@ -3137,10 +3091,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 panel.id === 'references' ||
                 panel.id === 'timeline' ||
                 panel.id === 'combat' ||
-                panel.id === 'dummie' ||
-                panel.id === 'ref_analysis' ||
-                panel.id === 'motion_transfer' ||
-                panel.id === 'inbetweens') && (
+                panel.id === 'ref_analysis') && (
                 <button
                   type="button"
                   onClick={() => onOpenVisualHelp(`panel.${panel.id}`)}

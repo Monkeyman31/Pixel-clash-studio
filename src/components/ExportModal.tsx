@@ -22,7 +22,7 @@ import {
 import JSZip from 'jszip';
 import { Frame, Layer, ProjectState, ProjectWorkMode } from '../types';
 import { compositeFrame, frameToCanvas, generateCombatJson, generateGroupedSpritesheet } from '../utils/pixelMath';
-import { WORK_MODES_REGISTRY, analyzeTilesetSeams } from '../utils/workModesEngine';
+import { WORK_MODES_REGISTRY, analyzeTilesetSeams, normalizeProjectWorkMode } from '../utils/workModesEngine';
 import { downloadGif, generateAnimatedGif } from '../utils/gifExporter';
 import { downloadBlob, exportPngSequenceZip } from '../utils/zipExporter';
 import {
@@ -60,7 +60,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   initialTab = 'gif',
   workMode,
 }) => {
-  const activeWorkMode: ProjectWorkMode = workMode || project.workMode || 'fighter';
+  const activeWorkMode: ProjectWorkMode = normalizeProjectWorkMode(workMode || project.workMode);
   const modeDef = WORK_MODES_REGISTRY[activeWorkMode] || WORK_MODES_REGISTRY.fighter;
   const [activeTab, setActiveTab] = useState<ExportModalTab>(initialTab);
   const [exportScale, setExportScale] = useState<number>(2);
@@ -68,9 +68,28 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [gifPingPong, setGifPingPong] = useState<boolean>(project.playbackMode === 'pingpong');
   const [sheetIncludeGroupNames, setSheetIncludeGroupNames] = useState<boolean>(true);
   const [sheetBgTransparent, setSheetBgTransparent] = useState<boolean>(true);
+  const [excludeReferences, setExcludeReferences] = useState<boolean>(
+    project.excludeReferencesFromExport ?? true
+  );
   const [copied, setCopied] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const referenceLayersCount = React.useMemo(() => {
+    const refGroupIds = new Set(
+      (project.layerGroups || []).filter((g) => g.isReferenceGroup).map((g) => g.id)
+    );
+    const seenIds = new Set<string>();
+    project.frames.forEach((f) => {
+      f.layers.forEach((l) => {
+        if (l.layerType === 'reference' || (l.groupId && refGroupIds.has(l.groupId))) {
+          seenIds.add(l.trackId || l.id);
+        }
+      });
+    });
+    return seenIds.size;
+  }, [project.frames, project.layerGroups]);
 
   // Advanced Export sub-mode: CSV or .spine
   const [advancedFormat, setAdvancedFormat] = useState<'csv' | 'spine'>('csv');
@@ -106,8 +125,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [spineTrackMotion, setSpineTrackMotion] = useState<boolean>(true);
   const [copiedSpine, setCopiedSpine] = useState<boolean>(false);
 
+  const copyTimerRef = useRef<number | null>(null);
+  const copyCsvTimerRef = useRef<number | null>(null);
+  const copySpineTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (copyCsvTimerRef.current) window.clearTimeout(copyCsvTimerRef.current);
+      if (copySpineTimerRef.current) window.clearTimeout(copySpineTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     setActiveTab(initialTab);
+    setExportError(null);
   }, [initialTab, isOpen]);
 
   useEffect(() => {
@@ -162,8 +194,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         splitBonesByLayer: spineSplitBones,
         includeHitboxSlots: spineIncludeHitboxes,
         trackBoneMotion: spineTrackMotion,
+        excludeReferences,
       }),
-    [project, exportScale, spineSplitBones, spineIncludeHitboxes, spineTrackMotion]
+    [project, exportScale, spineSplitBones, spineIncludeHitboxes, spineTrackMotion, excludeReferences]
   );
 
   // Update preview canvas
@@ -187,6 +220,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           padding: 4 * exportScale,
           includeGroupNames: sheetIncludeGroupNames,
           excludeTempLayers: true,
+          excludeReferenceLayers: excludeReferences,
           backgroundColor: sheetBgTransparent ? 'transparent' : '#0e111a',
         }
       );
@@ -201,14 +235,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         exportScale,
         false,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
       canvas.width = fCanvas.width;
       canvas.height = fCanvas.height;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(fCanvas, 0, 0);
     }
-  }, [isOpen, activeTab, project, currentFrame, exportScale, sheetIncludeGroupNames, sheetBgTransparent]);
+  }, [
+    isOpen,
+    activeTab,
+    project,
+    currentFrame,
+    exportScale,
+    sheetIncludeGroupNames,
+    sheetBgTransparent,
+    excludeReferences,
+  ]);
 
   const handleRenameCsvColumn = (originalKey: string, nextLabel: string) => {
     setColumnMappingsByEngine((prev) => ({
@@ -239,6 +283,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // Download GIF
   const handleDownloadGif = async () => {
     setIsExporting(true);
+    setExportError(null);
     try {
       const bytes = generateAnimatedGif(project.frames, project.width, project.height, {
         scale: exportScale,
@@ -247,11 +292,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         transparent: gifTransparent,
         loop: 0,
         layerGroups: project.layerGroups || [],
+        excludeReferences,
       });
       const filename = `${project.name.toLowerCase().replace(/\s+/g, '_')}_anim.gif`;
       downloadGif(bytes, filename);
     } catch (err: any) {
-      console.error('Error al generar GIF:', err);
+      setExportError(`No se pudo generar el GIF animado: ${err?.message || 'error inesperado'}`);
     } finally {
       setIsExporting(false);
     }
@@ -260,6 +306,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // Download PNG Sequence as ZIP
   const handleDownloadZip = async () => {
     setIsExporting(true);
+    setExportError(null);
     try {
       const baseName = project.name.toLowerCase().replace(/\s+/g, '_');
       const blob = await exportPngSequenceZip(
@@ -268,15 +315,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         exportScale,
         baseName,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
       downloadBlob(blob, `${baseName}_secuencia_png.zip`);
     } catch (err: any) {
-      console.error('Error al exportar secuencia ZIP:', err);
+      setExportError(`No se pudo exportar la secuencia ZIP: ${err?.message || 'error inesperado'}`);
     } finally {
       setIsExporting(false);
     }
   };
+
+  const safeProjectSlug =
+    (project.name || 'proyecto')
+      .trim()
+      .toLowerCase()
+      .replace(/[<>:"/\\|?*]+/g, '_')
+      .replace(/\s+/g, '_') || 'proyecto';
 
   // Download Spritesheet PNG
   const handleDownloadSpritesheet = () => {
@@ -290,15 +345,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         padding: 4 * exportScale,
         includeGroupNames: sheetIncludeGroupNames,
         excludeTempLayers: true,
+        excludeReferenceLayers: excludeReferences,
         backgroundColor: sheetBgTransparent ? 'transparent' : '#0e111a',
       }
     );
 
-    const filename = `${project.name.toLowerCase().replace(/\s+/g, '_')}_spritesheet.png`;
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = scaledSheet.toDataURL('image/png');
-    link.click();
+    const filename = `${safeProjectSlug}_spritesheet.png`;
+    scaledSheet.toBlob((blob) => {
+      if (blob) {
+        downloadBlob(blob, filename);
+      } else {
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = scaledSheet.toDataURL('image/png');
+        link.click();
+      }
+    }, 'image/png');
   };
 
   // Download Single Frame PNG
@@ -309,31 +371,46 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       project.height,
       exportScale,
       true,
-      project.layerGroups || []
+      project.layerGroups || [],
+      excludeReferences
     );
-    const filename = `${project.name.toLowerCase().replace(/\s+/g, '_')}_${currentFrame.name.toLowerCase().replace(/\s+/g, '_')}.png`;
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+    const frameSlug =
+      (currentFrame.name || 'frame')
+        .trim()
+        .toLowerCase()
+        .replace(/[<>:"/\\|?*]+/g, '_')
+        .replace(/\s+/g, '_') || 'frame';
+    const filename = `${safeProjectSlug}_${frameSlug}.png`;
+    canvas.toBlob((blob) => {
+      if (blob) {
+        downloadBlob(blob, filename);
+      } else {
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      }
+    }, 'image/png');
   };
 
   const handleDownloadJson = () => {
     const blob = new Blob([jsonContent], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `${project.name.toLowerCase().replace(/\s+/g, '_')}_framedata.json`;
+    link.download = `${safeProjectSlug}_framedata.json`;
     link.href = url;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleDownloadPcs = async () => {
     setIsExporting(true);
+    setExportError(null);
     try {
       const bytes = await exportProjectAsPcs(project);
-      const baseName = project.name.toLowerCase().replace(/\s+/g, '_');
-      downloadUint8Array(bytes, `${baseName}.pcs`, 'application/octet-stream');
+      downloadUint8Array(bytes, `${safeProjectSlug}.pcs`, 'application/octet-stream');
+    } catch (err: any) {
+      setExportError(`No se pudo exportar el archivo .pcs: ${err?.message || 'error inesperado'}`);
     } finally {
       setIsExporting(false);
     }
@@ -341,20 +418,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleDownloadAse = () => {
     const bytes = exportProjectAsAse(project);
-    const baseName = project.name.toLowerCase().replace(/\s+/g, '_');
-    downloadUint8Array(bytes, `${baseName}.ase`, 'application/octet-stream');
+    downloadUint8Array(bytes, `${safeProjectSlug}.ase`, 'application/octet-stream');
   };
 
   const handleDownloadPsd = () => {
     const bytes = exportProjectAsPsd(project, project.currentFrameIndex);
-    const baseName = project.name.toLowerCase().replace(/\s+/g, '_');
-    downloadUint8Array(bytes, `${baseName}.psd`, 'image/vnd.adobe.photoshop');
+    downloadUint8Array(bytes, `${safeProjectSlug}.psd`, 'image/vnd.adobe.photoshop');
   };
 
-  const handleCopyJson = () => {
-    navigator.clipboard.writeText(jsonContent);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopyJson = async () => {
+    try {
+      await navigator.clipboard?.writeText(jsonContent);
+      setCopied(true);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setExportError('No se pudo copiar el JSON al portapapeles en este navegador.');
+    }
   };
 
   const handleDownloadCsv = () => {
@@ -362,48 +442,61 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const blob = new Blob([bom + csvResult.csvText], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `${project.name.toLowerCase().replace(/\s+/g, '_')}_${csvEngine}_hitboxes_timing.csv`;
+    link.download = `${safeProjectSlug}_${csvEngine}_hitboxes_timing.csv`;
     link.href = url;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
-  const handleCopyCsv = () => {
-    navigator.clipboard.writeText(csvResult.csvText);
-    setCopiedCsv(true);
-    setTimeout(() => setCopiedCsv(false), 2000);
+  const handleCopyCsv = async () => {
+    try {
+      await navigator.clipboard?.writeText(csvResult.csvText);
+      setCopiedCsv(true);
+      if (copyCsvTimerRef.current) window.clearTimeout(copyCsvTimerRef.current);
+      copyCsvTimerRef.current = window.setTimeout(() => setCopiedCsv(false), 2000);
+    } catch {
+      setExportError('No se pudo copiar el CSV al portapapeles en este navegador.');
+    }
   };
 
   const handleDownloadSpineFile = () => {
     const blob = new Blob([spineResult.jsonText], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.download = `${project.name.toLowerCase().replace(/\s+/g, '_')}.spine`;
+    link.download = `${safeProjectSlug}.spine`;
     link.href = url;
     link.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   const handleDownloadSpineZip = async () => {
     setIsExporting(true);
+    setExportError(null);
     try {
       const blob = await exportSpineBundleZip(project, {
         scale: exportScale,
         splitBonesByLayer: spineSplitBones,
         includeHitboxSlots: spineIncludeHitboxes,
         trackBoneMotion: spineTrackMotion,
+        excludeReferences,
       });
-      const baseName = project.name.toLowerCase().replace(/\s+/g, '_');
-      downloadBlob(blob, `${baseName}_spine_bundle.zip`);
+      downloadBlob(blob, `${safeProjectSlug}_spine_bundle.zip`);
+    } catch (err: any) {
+      setExportError(`No se pudo exportar el paquete .spine: ${err?.message || 'error inesperado'}`);
     } finally {
       setIsExporting(false);
     }
   };
 
-  const handleCopySpine = () => {
-    navigator.clipboard.writeText(spineResult.jsonText);
-    setCopiedSpine(true);
-    setTimeout(() => setCopiedSpine(false), 2000);
+  const handleCopySpine = async () => {
+    try {
+      await navigator.clipboard?.writeText(spineResult.jsonText);
+      setCopiedSpine(true);
+      if (copySpineTimerRef.current) window.clearTimeout(copySpineTimerRef.current);
+      copySpineTimerRef.current = window.setTimeout(() => setCopiedSpine(false), 2000);
+    } catch {
+      setExportError('No se pudo copiar el JSON Spine al portapapeles en este navegador.');
+    }
   };
 
   // --- WORK MODE SPECIALIZED EXPORTERS ---
@@ -443,7 +536,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       const zip = new JSZip();
       const baseName = slugifyFile(project.name);
-      const visibleLayers = currentFrame.layers.filter((l) => l.visible && l.layerType !== 'adjustment');
+      const visibleLayers = currentFrame.layers.filter(
+        (l) => l.visible && l.layerType !== 'adjustment' && (!excludeReferences || l.layerType !== 'reference')
+      );
       const manifestLayers: Array<{
         index: number;
         file: string;
@@ -476,7 +571,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         exportScale,
         true,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
       zip.file(
         `${baseName}_stage_full.png`,
@@ -513,7 +609,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       const zip = new JSZip();
       const baseName = slugifyFile(project.name);
-      const visibleLayers = currentFrame.layers.filter((l) => l.visible && l.layerType !== 'adjustment');
+      const visibleLayers = currentFrame.layers.filter(
+        (l) => l.visible && l.layerType !== 'adjustment' && (!excludeReferences || l.layerType !== 'reference')
+      );
 
       interface TrimmedSprite {
         name: string;
@@ -648,7 +746,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           hasRecipe: boolean;
         }> = [];
         frame.layers
-          .filter((l) => l.visible && l.layerType !== 'adjustment')
+          .filter((l) => l.visible && l.layerType !== 'adjustment' && (!excludeReferences || l.layerType !== 'reference'))
           .forEach((layer, lIdx) => {
             const fileName = `f${fPad}_${String(lIdx + 1).padStart(2, '0')}_${slugifyFile(layer.name)}.png`;
             const c = renderLayerGridToCanvas(layer, exportScale);
@@ -703,7 +801,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         -1,
         true,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
       const seamReport = analyzeTilesetSeams(composed, project.width, project.height);
       const tileCanvas = frameToCanvas(
@@ -712,7 +811,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         exportScale,
         true,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
 
       // 3x3 repeat verification sheet
@@ -779,7 +879,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     try {
       const zip = new JSZip();
       const baseName = slugifyFile(project.name);
-      const visibleLayers = currentFrame.layers.filter((l) => l.visible && l.layerType !== 'adjustment');
+      const visibleLayers = currentFrame.layers.filter(
+        (l) => l.visible && l.layerType !== 'adjustment' && (!excludeReferences || l.layerType !== 'reference')
+      );
 
       const fullCanvas = frameToCanvas(
         currentFrame,
@@ -787,7 +889,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         project.height,
         exportScale,
         true,
-        project.layerGroups || []
+        project.layerGroups || [],
+        excludeReferences
       );
       zip.file(
         `${baseName}_composite_${exportScale}x.png`,
@@ -947,26 +1050,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         {/* Body Content */}
         <div className="p-5 flex-1 overflow-y-auto flex flex-col gap-4">
+          {exportError && (
+            <div className="px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-500/10 text-rose-200 text-xs flex items-center justify-between gap-3">
+              <span>{exportError}</span>
+              <button
+                type="button"
+                onClick={() => setExportError(null)}
+                className="text-[11px] font-semibold text-rose-300 hover:text-white shrink-0"
+              >
+                Cerrar
+              </button>
+            </div>
+          )}
           {/* Scale Selector for visual formats */}
           {activeTab !== 'json' && (
-            <div className="flex items-center justify-between bg-[#191e2b] p-3 rounded-xl border border-[#273247]">
-              <span className="text-xs font-medium text-slate-300">
-                Escala de Píxeles (Pixel-Art Crisp):
-              </span>
-              <div className="flex items-center gap-1">
-                {[1, 2, 4, 8].map((scale) => (
-                  <button
-                    key={scale}
-                    onClick={() => setExportScale(scale)}
-                    className={`px-2.5 py-1 text-xs font-mono rounded ${
-                      exportScale === scale
-                        ? 'bg-amber-400 text-slate-900 font-bold'
-                        : 'bg-[#22293b] text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {scale}x ({project.width * scale}px)
-                  </button>
-                ))}
+            <div className="flex flex-col gap-2 bg-[#191e2b] p-3 rounded-xl border border-[#273247]">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-medium text-slate-300">
+                  Escala de Píxeles (Pixel-Art Crisp):
+                </span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 4, 8].map((scale) => (
+                    <button
+                      key={scale}
+                      onClick={() => setExportScale(scale)}
+                      className={`px-2.5 py-1 text-xs font-mono rounded ${
+                        exportScale === scale
+                          ? 'bg-amber-400 text-slate-900 font-bold'
+                          : 'bg-[#22293b] text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {scale}x ({project.width * scale}px)
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#252e42]">
+                <label className="flex items-center gap-2 text-xs text-sky-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={excludeReferences}
+                    onChange={(e) => setExcludeReferences(e.target.checked)}
+                    className="rounded accent-sky-400"
+                  />
+                  <span>Excluir referencias de exportación</span>
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {referenceLayersCount > 0
+                    ? excludeReferences
+                      ? `${referenceLayersCount} capa(s) ref. protegida(s) y excluidas`
+                      : `Advertencia: ${referenceLayersCount} capa(s) ref. incluidas`
+                    : 'Solo afecta a capas de tipo Referencia'}
+                </span>
               </div>
             </div>
           )}
@@ -1490,8 +1625,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={isExporting}
+                      onClick={handleExportTilesetZip}
+                      className="p-3.5 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-left transition-colors flex flex-col gap-1 disabled:opacity-50"
+                    >
+                      <span className="text-xs font-bold text-teal-300 flex items-center gap-1.5">
+                        <Package className="w-4 h-4" />
+                        Tileset Seamless + Autotile JSON (ZIP)
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Incluye tile PNG nítido, hoja de verificación 3×3 y tabla bitmask de 16 vecinos + reporte de costuras.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleDownloadSinglePng}
-                      className="p-3.5 rounded-xl border border-[#2b344d] bg-[#191e2b] hover:bg-[#22293c] text-left transition-colors flex flex-col gap-1"
+                      className="p-3.5 rounded-xl border border-[#2b344d] bg-[#191e2b] hover:bg-[#22293c] text-left transition-colors flex flex-col gap-1 sm:col-span-2"
                     >
                       <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
                         <Image className="w-4 h-4 text-sky-400" />
@@ -1499,38 +1648,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                       </span>
                       <span className="text-[11px] text-slate-400">
                         Renderiza todas las capas visibles combinadas en una sola imagen lista para motor.
-                      </span>
-                    </button>
-                  </>
-                )}
-
-                {activeWorkMode === 'hud_ui' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isExporting}
-                      onClick={handleExportHudAtlasZip}
-                      className="p-3.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-left transition-colors flex flex-col gap-1 disabled:opacity-50"
-                    >
-                      <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                        <Package className="w-4 h-4" />
-                        UI Atlas PNG + ui_atlas.json + Elementos (ZIP)
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Recorta automáticamente cada capa HUD, genera el Atlas empaquetado con coordenadas JSON y los PNG individuales.
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadSinglePng}
-                      className="p-3.5 rounded-xl border border-[#2b344d] bg-[#191e2b] hover:bg-[#22293c] text-left transition-colors flex flex-col gap-1"
-                    >
-                      <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                        <Image className="w-4 h-4 text-amber-400" />
-                        Mockup HUD Completo PNG ({exportScale}x)
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Exporta la composición exacta de la interfaz para revisión o overlay.
                       </span>
                     </button>
                   </>
@@ -1568,41 +1685,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </>
                 )}
 
-                {activeWorkMode === 'tileset' && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={isExporting}
-                      onClick={handleExportTilesetZip}
-                      className="p-3.5 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-left transition-colors flex flex-col gap-1 disabled:opacity-50"
-                    >
-                      <span className="text-xs font-bold text-teal-300 flex items-center gap-1.5">
-                        <Package className="w-4 h-4" />
-                        Tileset Seamless + Autotile JSON (ZIP)
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Incluye tile PNG nítido, hoja de verificación 3×3 y tabla bitmask de 16 vecinos + reporte de costuras.
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleDownloadSinglePng}
-                      className="p-3.5 rounded-xl border border-[#2b344d] bg-[#191e2b] hover:bg-[#22293c] text-left transition-colors flex flex-col gap-1"
-                    >
-                      <span className="text-xs font-bold text-slate-100 flex items-center gap-1.5">
-                        <Image className="w-4 h-4 text-teal-400" />
-                        Tile Base PNG ({exportScale}x)
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Descarga directa del bloque listo para importar en Tiled, Godot o Unity Tilemap.
-                      </span>
-                    </button>
-                  </>
-                )}
-
-                {(activeWorkMode === 'portrait' ||
-                  activeWorkMode === 'cutscene' ||
-                  activeWorkMode === 'fighter' ||
+                {(activeWorkMode === 'fighter' ||
+                  activeWorkMode === 'animation' ||
                   activeWorkMode === 'custom') && (
                   <>
                     <button
@@ -1616,7 +1700,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         Paquete Capas Separadas + Compuesto (ZIP)
                       </span>
                       <span className="text-[11px] text-slate-400">
-                        Exporta la ilustración compuesta HD ({exportScale}x) + todas las capas visibles en PNGs individuales y manifiesto JSON.
+                        Exporta la composición HD ({exportScale}x) + todas las capas visibles en PNGs individuales y manifiesto JSON.
                       </span>
                     </button>
                     <button
@@ -1629,9 +1713,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                         Spritesheet / Secuencia ({project.frames.length} frames)
                       </span>
                       <span className="text-[11px] text-slate-400">
-                        Ideal para sprites de combate, secuencias animadas y expresiones de retratos.
+                        Ideal para sprites de combate, secuencias animadas, storyboards y expresiones.
                       </span>
                     </button>
+                    {activeWorkMode === 'custom' && (
+                      <button
+                        type="button"
+                        disabled={isExporting}
+                        onClick={handleExportHudAtlasZip}
+                        className="p-3.5 rounded-xl border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-left transition-colors flex flex-col gap-1 disabled:opacity-50 sm:col-span-2"
+                      >
+                        <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
+                          <Package className="w-4 h-4" />
+                          UI Atlas PNG + ui_atlas.json + Elementos (ZIP)
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          Recorta automáticamente cada capa UI/HUD, genera el Atlas empaquetado con coordenadas JSON y los PNG individuales.
+                        </span>
+                      </button>
+                    )}
                   </>
                 )}
               </div>

@@ -143,6 +143,7 @@ interface ToolbarProps {
   uiEditMode?: boolean;
   onToggleUiEditMode?: () => void;
   onOpenVisualHelp?: (helpId: string) => void;
+  fightingTestLocked?: boolean;
 }
 
 const TOOLS: {
@@ -297,6 +298,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   uiEditMode = false,
   onToggleUiEditMode,
   onOpenVisualHelp,
+  fightingTestLocked = false,
 }) => {
   void ditherPattern;
   void onChangeDitherPattern;
@@ -367,6 +369,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       setFlyoutState(null);
     };
     const onKey = (ev: KeyboardEvent) => {
+      if (fightingTestLocked) return;
       if (ev.key === 'Escape') setFlyoutState(null);
     };
     window.addEventListener('mousedown', onDown);
@@ -375,7 +378,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
       window.removeEventListener('mousedown', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [flyoutState]);
+  }, [flyoutState, fightingTestLocked]);
 
   useEffect(() => {
     const el = asideRef.current;

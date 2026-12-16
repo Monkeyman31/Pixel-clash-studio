@@ -277,12 +277,16 @@ export const LocalInstallerModal: React.FC<LocalInstallerModalProps> = ({
                   npx tauri build --bundles nsis,msi
                   <button
                     type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(
-                        'npm install --legacy-peer-deps\nnpm install --save-dev --legacy-peer-deps @tauri-apps/cli@^2.2.0\nnode installer/ensure-icon.mjs\nnpx vite build --base=./\nnpx tauri build --bundles nsis,msi'
-                      );
-                      setCopiedCmd(true);
-                      window.setTimeout(() => setCopiedCmd(false), 1800);
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard?.writeText(
+                          'npm install --legacy-peer-deps\nnpm install --save-dev --legacy-peer-deps @tauri-apps/cli@^2.2.0\nnode installer/ensure-icon.mjs\nnpx vite build --base=./\nnpx tauri build --bundles nsis,msi'
+                        );
+                        setCopiedCmd(true);
+                        window.setTimeout(() => setCopiedCmd(false), 1800);
+                      } catch {
+                        // ignore restricted clipboard environments
+                      }
                     }}
                     className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[9px] text-slate-200 flex items-center gap-1 cursor-pointer"
                   >

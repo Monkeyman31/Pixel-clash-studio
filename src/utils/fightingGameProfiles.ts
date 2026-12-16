@@ -481,34 +481,35 @@ export const MODE_SIZE_PRESETS: ModeSizePreset[] = [
   { id: 'stage-1920', mode: 'stage', categoryLabel: 'Stage', name: 'Stage 1920×1080', width: 1920, height: 1080, desc: 'Full HD 1080p Tiled', animationMode: false, grid: false, pixelPerfect: false },
   { id: 'stage-2560', mode: 'stage', categoryLabel: 'Stage', name: 'Stage 2560×1440', width: 2560, height: 1440, desc: 'QHD Ultra-Wide 2K', animationMode: false, grid: false, pixelPerfect: false },
 
-  // HUD Mode: Barra de vida, Retrato personaje, Medidor de energía, Temporizador, HUD completo
-  { id: 'hud-life', mode: 'hud_ui', categoryLabel: 'HUD', name: 'Barra de vida', width: 320, height: 64, desc: 'Barra HP P1 / P2 biselada', animationMode: false, grid: true, pixelPerfect: true },
-  { id: 'hud-portrait', mode: 'hud_ui', categoryLabel: 'HUD', name: 'Retrato personaje', width: 128, height: 128, desc: 'Marco retrato HUD P1/P2', animationMode: false, grid: true, pixelPerfect: true },
-  { id: 'hud-energy', mode: 'hud_ui', categoryLabel: 'HUD', name: 'Medidor de energía', width: 256, height: 48, desc: 'Barra Super / EX / Tension', animationMode: true, grid: true, pixelPerfect: true },
-  { id: 'hud-timer', mode: 'hud_ui', categoryLabel: 'HUD', name: 'Temporizador', width: 96, height: 64, desc: 'Reloj central 99 arcade', animationMode: false, grid: true, pixelPerfect: true },
-  { id: 'hud-full', mode: 'hud_ui', categoryLabel: 'HUD', name: 'HUD completo', width: 640, height: 180, desc: 'Set combate completo', animationMode: false, grid: true, pixelPerfect: true },
+  // HUD / UI Templates (Personalizado / Combate)
+  { id: 'hud-life', mode: 'custom', categoryLabel: 'HUD', name: 'Barra de vida', width: 320, height: 64, desc: 'Barra HP P1 / P2 biselada', animationMode: false, grid: true, pixelPerfect: true },
+  { id: 'hud-portrait', mode: 'fighter', categoryLabel: 'HUD', name: 'Retrato personaje', width: 128, height: 128, desc: 'Marco retrato HUD P1/P2', animationMode: false, grid: true, pixelPerfect: true },
+  { id: 'hud-energy', mode: 'custom', categoryLabel: 'HUD', name: 'Medidor de energía', width: 256, height: 48, desc: 'Barra Super / EX / Tension', animationMode: true, grid: true, pixelPerfect: true },
+  { id: 'hud-timer', mode: 'custom', categoryLabel: 'HUD', name: 'Temporizador', width: 96, height: 64, desc: 'Reloj central 99 arcade', animationMode: false, grid: true, pixelPerfect: true },
+  { id: 'hud-full', mode: 'custom', categoryLabel: 'HUD', name: 'HUD completo', width: 640, height: 180, desc: 'Set combate completo', animationMode: false, grid: true, pixelPerfect: true },
 
-  // FX Mode: Sprite individual, Efecto animado, Spritesheet FX, Partículas
+  // FX Studio Mode
   { id: 'fx-single', mode: 'fx', categoryLabel: 'FX', name: 'Sprite individual FX', width: 64, height: 64, desc: 'Chispa, impacto o proyectil', animationMode: false, grid: true, pixelPerfect: true },
   { id: 'fx-anim', mode: 'fx', categoryLabel: 'FX', name: 'Efecto animado', width: 96, height: 96, desc: 'Aura, llama o slash en loop', animationMode: true, grid: true, pixelPerfect: true },
   { id: 'fx-sheet', mode: 'fx', categoryLabel: 'FX', name: 'Spritesheet FX', width: 512, height: 128, desc: 'Tira 8×64 o 4×128 de VFX', animationMode: true, grid: true, pixelPerfect: true },
   { id: 'fx-particles', mode: 'fx', categoryLabel: 'FX', name: 'Partículas', width: 128, height: 128, desc: 'Polvo, rocas y esquirlas', animationMode: true, grid: true, pixelPerfect: true },
 
-  // Portrait Mode: Retratos VN, Fighting Games, RPG, Diálogos
-  { id: 'port-vn', mode: 'portrait', categoryLabel: 'Portrait', name: 'Retratos VN', width: 256, height: 320, desc: 'Busto Visual Novel expresivo', animationMode: false, grid: false, pixelPerfect: false },
-  { id: 'port-fg', mode: 'portrait', categoryLabel: 'Portrait', name: 'Fighting Games', width: 128, height: 160, desc: 'Select & Super Move Cut-in', animationMode: false, grid: false, pixelPerfect: true },
-  { id: 'port-rpg', mode: 'portrait', categoryLabel: 'Portrait', name: 'RPG', width: 96, height: 96, desc: 'Medallón / Estado RPG', animationMode: false, grid: true, pixelPerfect: true },
-  { id: 'port-dialog', mode: 'portrait', categoryLabel: 'Portrait', name: 'Diálogos', width: 128, height: 128, desc: 'Ventana de diálogo clásica', animationMode: false, grid: true, pixelPerfect: true },
+  // Portrait presets inside Fighter Studio
+  { id: 'port-vn', mode: 'fighter', categoryLabel: 'Portrait', name: 'Retratos VN', width: 256, height: 320, desc: 'Busto Visual Novel expresivo', animationMode: false, grid: false, pixelPerfect: false },
+  { id: 'port-fg', mode: 'fighter', categoryLabel: 'Portrait', name: 'Fighting Games', width: 128, height: 160, desc: 'Select & Super Move Cut-in', animationMode: false, grid: false, pixelPerfect: true },
+  { id: 'port-rpg', mode: 'fighter', categoryLabel: 'Portrait', name: 'RPG', width: 96, height: 96, desc: 'Medallón / Estado RPG', animationMode: false, grid: true, pixelPerfect: true },
+  { id: 'port-dialog', mode: 'fighter', categoryLabel: 'Portrait', name: 'Diálogos', width: 128, height: 128, desc: 'Ventana de diálogo clásica', animationMode: false, grid: true, pixelPerfect: true },
 
-  // Cutscene Mode: Viñeta, Página completa, Splash Art, Cinemática
-  { id: 'cut-panel', mode: 'cutscene', categoryLabel: 'Cutscene', name: 'Viñeta', width: 320, height: 240, desc: 'Viñeta de escena narrativa', animationMode: false, grid: false, pixelPerfect: true },
-  { id: 'cut-page', mode: 'cutscene', categoryLabel: 'Cutscene', name: 'Página completa', width: 640, height: 720, desc: 'Secuencia vertical / cómic', animationMode: false, grid: false, pixelPerfect: false },
-  { id: 'cut-splash', mode: 'cutscene', categoryLabel: 'Cutscene', name: 'Splash Art', width: 1280, height: 720, desc: 'Ilustración keyframe 16:9', animationMode: false, grid: false, pixelPerfect: false },
-  { id: 'cut-cinema', mode: 'cutscene', categoryLabel: 'Cutscene', name: 'Cinemática', width: 640, height: 360, desc: 'Cinemática animada widescreen', animationMode: true, grid: false, pixelPerfect: false },
+  // Animation Studio & Cutscene presets
+  { id: 'anim-sprite', mode: 'animation', categoryLabel: 'Animation', name: 'Animación 128×128', width: 128, height: 128, desc: 'Secuencia fluida con Onion Skin', animationMode: true, grid: true, pixelPerfect: true },
+  { id: 'cut-panel', mode: 'animation', categoryLabel: 'Animation', name: 'Viñeta', width: 320, height: 240, desc: 'Viñeta de escena narrativa', animationMode: true, grid: false, pixelPerfect: true },
+  { id: 'cut-page', mode: 'animation', categoryLabel: 'Animation', name: 'Storyboard', width: 640, height: 720, desc: 'Secuencia vertical / cómic', animationMode: true, grid: false, pixelPerfect: false },
+  { id: 'cut-splash', mode: 'animation', categoryLabel: 'Animation', name: 'Splash Art', width: 1280, height: 720, desc: 'Ilustración keyframe 16:9', animationMode: true, grid: false, pixelPerfect: false },
+  { id: 'cut-cinema', mode: 'animation', categoryLabel: 'Animation', name: 'Cinemática', width: 640, height: 360, desc: 'Cinemática animada widescreen', animationMode: true, grid: false, pixelPerfect: false },
 
-  // Tileset & Personalizado
-  { id: 'tile-16', mode: 'tileset', categoryLabel: 'Tileset', name: 'Hoja Tiles 256×256', width: 256, height: 256, desc: 'Tiles 16×16 / 32×32 modulares', animationMode: false, grid: true, pixelPerfect: true },
-  { id: 'tile-atlas', mode: 'tileset', categoryLabel: 'Tileset', name: 'Mega Atlas 1024×1024', width: 1024, height: 1024, desc: 'Atlas completo de niveles', animationMode: false, grid: true, pixelPerfect: true },
+  // Tileset presets inside Stage Studio & Personalizado
+  { id: 'tile-16', mode: 'stage', categoryLabel: 'Tileset', name: 'Hoja Tiles 256×256', width: 256, height: 256, desc: 'Tiles 16×16 / 32×32 modulares', animationMode: false, grid: true, pixelPerfect: true },
+  { id: 'tile-atlas', mode: 'stage', categoryLabel: 'Tileset', name: 'Mega Atlas 1024×1024', width: 1024, height: 1024, desc: 'Atlas completo de niveles', animationMode: false, grid: true, pixelPerfect: true },
   { id: 'custom-1024', mode: 'custom', categoryLabel: 'Personalizado', name: 'Alta Resolución 1024', width: 1024, height: 1024, desc: 'Lienzo HD sin límites', animationMode: false, grid: false, pixelPerfect: false },
   { id: 'custom-4096', mode: 'custom', categoryLabel: 'Personalizado', name: 'Mega Lienzo 4096', width: 4096, height: 4096, desc: 'Tiled 256×256 automático', animationMode: false, grid: false, pixelPerfect: false },
 ];

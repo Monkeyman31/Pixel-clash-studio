@@ -10,6 +10,11 @@ import {
   parseColorToRgbaTupleFast,
 } from './renderCache';
 import { getTiledStore, isFrameTiled } from './tiledImageEngine';
+import {
+  drawReferenceLayerOnContext,
+  getEffectiveReferenceAlpha,
+  isReferenceLayer,
+} from './referenceLayerEngine';
 
 export function createEmptyGrid(width: number, height: number): (string | null)[][] {
   const grid: (string | null)[][] = [];
@@ -997,7 +1002,8 @@ export function compositeFrame(
   height: number,
   frameIndex: number = -1,
   excludeTempLayers: boolean = false,
-  layerGroups: LayerGroup[] = []
+  layerGroups: LayerGroup[] = [],
+  excludeReferenceLayers: boolean = false
 ): (string | null)[][] {
   // Never allocate massive dense JS pixel matrices for tiled ultra-high-res documents
   if (isFrameTiled(frame) && width * height > 2_000_000) {
@@ -1016,8 +1022,11 @@ export function compositeFrame(
 
       for (let li = 0; li < frame.layers.length; li++) {
         const layer = frame.layers[li];
+        const isRef = isReferenceLayer(layer, layerGroups);
+        if (excludeReferenceLayers && isRef) continue;
+
         const isClipping = Boolean(layer.clippingMask);
-        if (!isClipping && layer.layerType !== 'adjustment') {
+        if (!isClipping && layer.layerType !== 'adjustment' && !isRef) {
           lastClippingBasePixels = layer.visible ? layer.pixels : null;
         }
 
@@ -1036,6 +1045,37 @@ export function compositeFrame(
         if (effectiveOpacity <= 0.001) continue;
 
         const blendMode: LayerBlendMode = layer.blendMode || 'normal';
+
+        // Non-destructive Reference Layer rendering (Ghost mode, Colorization, Invert, Scale, Rotation, Offset)
+        if (layer.layerType === 'reference' && typeof document !== 'undefined') {
+          const refCanvas = document.createElement('canvas');
+          refCanvas.width = Math.max(1, width);
+          refCanvas.height = Math.max(1, height);
+          const refCtx = refCanvas.getContext('2d');
+          if (refCtx) {
+            const refAlpha = Math.max(
+              0,
+              Math.min(1, getEffectiveReferenceAlpha(layer) * kf.opacityMultiplier * groupState.opacity)
+            );
+            if (refAlpha > 0.001) {
+              drawReferenceLayerOnContext(refCtx, layer, width, height, 0, 0, width, height, {
+                overrideAlpha: refAlpha,
+              });
+              const imgData = refCtx.getImageData(0, 0, width, height).data;
+              for (let y = 0; y < height; y++) {
+                const dstRow = result[y];
+                for (let x = 0; x < width; x++) {
+                  const off = (y * width + x) * 4;
+                  const a = imgData[off + 3];
+                  if (a <= 2) continue;
+                  const hex = `rgba(${imgData[off]},${imgData[off + 1]},${imgData[off + 2]},${(a / 255).toFixed(3)})`;
+                  dstRow[x] = blendHexColors(dstRow[x], hex, a / 255, blendMode);
+                }
+              }
+            }
+          }
+          continue;
+        }
 
         if (layer.layerType === 'adjustment' && layer.adjustment) {
           const hasMask = Boolean(layer.mask && !layer.mask.disabled);
@@ -1139,7 +1179,8 @@ export function compositeFrame(
         }
       }
       return result;
-    }
+    },
+    excludeReferenceLayers
   );
 }
 
@@ -1165,7 +1206,8 @@ export function frameToCanvas(
   height: number,
   scale: number = 1,
   excludeTempLayers: boolean = false,
-  layerGroups: LayerGroup[] = []
+  layerGroups: LayerGroup[] = [],
+  excludeReferenceLayers: boolean = false
 ): HTMLCanvasElement {
   // Tiled fast-path: composite tiled layers directly onto an HTMLCanvas without dense JS grids
   if (isFrameTiled(frame)) {
@@ -1187,6 +1229,7 @@ export function frameToCanvas(
       const layer = frame.layers[li];
       if (!layer.visible) continue;
       if (excludeTempLayers && layer.layerType === 'temp') continue;
+      if (excludeReferenceLayers && isReferenceLayer(layer, layerGroups)) continue;
       const groupState = resolveGroupVisibilityAndOpacity(layer.groupId, layerGroups);
       if (!groupState.visible) continue;
       const effectiveOpacity = Math.max(
@@ -1194,6 +1237,13 @@ export function frameToCanvas(
         Math.min(1, (layer.opacity ?? 1) * (layer.fillOpacity ?? 1) * groupState.opacity)
       );
       if (effectiveOpacity <= 0.001) continue;
+
+      if (layer.layerType === 'reference') {
+        drawReferenceLayerOnContext(ctx, layer, width, height, 0, 0, outW, outH, {
+          overrideAlpha: getEffectiveReferenceAlpha(layer) * groupState.opacity,
+        });
+        continue;
+      }
 
       ctx.save();
       ctx.globalAlpha = effectiveOpacity;
@@ -1212,7 +1262,15 @@ export function frameToCanvas(
     return canvas;
   }
 
-  const composited = compositeFrame(frame, width, height, -1, excludeTempLayers, layerGroups);
+  const composited = compositeFrame(
+    frame,
+    width,
+    height,
+    -1,
+    excludeTempLayers,
+    layerGroups,
+    excludeReferenceLayers
+  );
   const baseCanvas = getCachedPixelGridCanvas(composited, width, height);
 
   const canvas = document.createElement('canvas');
@@ -1239,7 +1297,8 @@ export function renderFramePreviewToTargetCanvas(
   targetHeight: number,
   frameIndex: number = 0,
   layerGroups: LayerGroup[] = [],
-  excludeTempLayers: boolean = false
+  excludeTempLayers: boolean = false,
+  excludeReferenceLayers: boolean = false
 ): void {
   const safeSrcW = Math.max(1, Math.round(sourceWidth));
   const safeSrcH = Math.max(1, Math.round(sourceHeight));
@@ -1260,6 +1319,7 @@ export function renderFramePreviewToTargetCanvas(
       const layer = frame.layers[li];
       if (!layer.visible) continue;
       if (excludeTempLayers && layer.layerType === 'temp') continue;
+      if (excludeReferenceLayers && isReferenceLayer(layer, layerGroups)) continue;
       const groupState = resolveGroupVisibilityAndOpacity(layer.groupId, layerGroups);
       if (!groupState.visible) continue;
       const kf = evaluateLayerKeyframeTransform(layer, frameIndex);
@@ -1268,6 +1328,13 @@ export function renderFramePreviewToTargetCanvas(
         Math.min(1, (layer.opacity ?? 1) * (layer.fillOpacity ?? 1) * kf.opacityMultiplier * groupState.opacity)
       );
       if (effectiveOpacity <= 0.001) continue;
+
+      if (layer.layerType === 'reference') {
+        drawReferenceLayerOnContext(ctx, layer, safeSrcW, safeSrcH, 0, 0, safeDestW, safeDestH, {
+          overrideAlpha: getEffectiveReferenceAlpha(layer) * kf.opacityMultiplier * groupState.opacity,
+        });
+        continue;
+      }
 
       ctx.save();
       ctx.globalAlpha = effectiveOpacity;
@@ -1286,7 +1353,15 @@ export function renderFramePreviewToTargetCanvas(
     return;
   }
 
-  const composited = compositeFrame(frame, safeSrcW, safeSrcH, frameIndex, excludeTempLayers, layerGroups);
+  const composited = compositeFrame(
+    frame,
+    safeSrcW,
+    safeSrcH,
+    frameIndex,
+    excludeTempLayers,
+    layerGroups,
+    excludeReferenceLayers
+  );
   const cachedFrameCanvas = getCachedPixelGridCanvas(composited, safeSrcW, safeSrcH);
   ctx.drawImage(cachedFrameCanvas, 0, 0, safeDestW, safeDestH);
 }
@@ -1297,7 +1372,9 @@ export function generateSpritesheet(
   frameWidth: number,
   frameHeight: number,
   columns: number = frames.length,
-  padding: number = 0
+  padding: number = 0,
+  excludeReferenceLayers: boolean = true,
+  layerGroups: LayerGroup[] = []
 ): HTMLCanvasElement {
   const cols = Math.min(columns, frames.length);
   const rows = Math.ceil(frames.length / cols);
@@ -1318,7 +1395,15 @@ export function generateSpritesheet(
     const destX = col * (frameWidth + padding);
     const destY = row * (frameHeight + padding);
 
-    const fCanvas = frameToCanvas(frame, frameWidth, frameHeight, 1);
+    const fCanvas = frameToCanvas(
+      frame,
+      frameWidth,
+      frameHeight,
+      1,
+      false,
+      layerGroups,
+      excludeReferenceLayers
+    );
     ctx.drawImage(fCanvas, destX, destY);
   });
 
@@ -1336,6 +1421,7 @@ export function generateGroupedSpritesheet(
     padding?: number;
     includeGroupNames?: boolean;
     excludeTempLayers?: boolean;
+    excludeReferenceLayers?: boolean;
     backgroundColor?: string;
   } = {}
 ): HTMLCanvasElement {
@@ -1343,6 +1429,7 @@ export function generateGroupedSpritesheet(
   const padding = Math.max(0, options.padding ?? 4 * scale);
   const includeGroupNames = options.includeGroupNames ?? true;
   const excludeTempLayers = options.excludeTempLayers ?? true;
+  const excludeReferenceLayers = options.excludeReferenceLayers ?? true;
   const backgroundColor = options.backgroundColor ?? 'transparent';
 
   type RowBucket = { name: string; color: string; indices: number[] };
@@ -1446,7 +1533,15 @@ export function generateGroupedSpritesheet(
       const frame = frames[fIdx];
       if (!frame) return;
       const destX = padding + slotIdx * (cellW + padding);
-      const fc = frameToCanvas(frame, frameWidth, frameHeight, scale, excludeTempLayers, layerGroups);
+      const fc = frameToCanvas(
+        frame,
+        frameWidth,
+        frameHeight,
+        scale,
+        excludeTempLayers,
+        layerGroups,
+        excludeReferenceLayers
+      );
       ctx.drawImage(fc, destX, curY);
     });
 

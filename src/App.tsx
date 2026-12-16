@@ -5,6 +5,10 @@ import { PixelClashLogoIcon } from './components/PixelClashLogoIcon';
 import { MenuBar, ImportMenuMode } from './components/MenuBar';
 import { ToolOptionsBar } from './components/ToolOptionsBar';
 import { SmartImportDestination, SmartImportFitMode, SmartImportModal } from './components/SmartImportModal';
+import {
+  ReferenceLayerImportModal,
+  ReferenceLayerImportPayload,
+} from './components/ReferenceLayerImportModal';
 import { Toolbar } from './components/Toolbar';
 import { CanvasViewport } from './components/CanvasViewport';
 import { Timeline } from './components/Timeline';
@@ -19,12 +23,13 @@ import { WhatIsThisOverlay } from './components/WhatIsThisOverlay';
 import { LospecPaletteModal } from './components/LospecPaletteModal';
 import { LocalInstallerModal } from './components/LocalInstallerModal';
 import { SpriteSheetTemplateModal } from './components/SpriteSheetTemplateModal';
-import { WorkspaceLayoutModal } from './components/WorkspaceLayoutModal';
+import { WorkspaceLayoutModal, WorkspaceModalTab } from './components/WorkspaceLayoutModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { AltShortcutsOverlay } from './components/AltShortcutsOverlay';
 import { SmartDeleteModal } from './components/SmartDeleteModal';
 import { GuidesManagerModal } from './components/GuidesManagerModal';
 import { FxInjectionPayload, FxStudioModal } from './components/FxStudioModal';
+import { extractStudioPalettes } from './utils/fxPaletteEngine';
 import {
   FileLoadErrorModal,
   FileLoadErrorPayload,
@@ -42,6 +47,11 @@ import {
   UnsavedDocumentCloseModal,
 } from './components/DocumentCloseAndSaveModals';
 import {
+  WorkModePanelSwitchDecision,
+  WorkModeSwitchPanelsModal,
+} from './components/WorkModeSwitchPanelsModal';
+import { SaveAsAssetDraft, SaveAsAssetModal } from './components/SaveAsAssetModal';
+import {
   StudioAlertNotificationHost,
   StudioNotificationItem,
   StudioTopLayerPortal,
@@ -50,7 +60,7 @@ import {
 import { HomeScreen, HomeScreenSection } from './components/HomeScreen';
 import { SplashLoadingScreen } from './components/SplashLoadingScreen';
 import { DEFAULT_BRUSH_SETTINGS } from './components/BrushSettingsPanel';
-import { createDefaultFighterFrames } from './constants/defaultFighter';
+import { createDefaultFighterProject } from './constants/defaultFighter';
 import { computeFrameLayerTrackKeys } from './utils/layerTracks';
 import { FIGHTING_GAME_PALETTES } from './constants/palettes';
 import {
@@ -84,6 +94,7 @@ import {
   ActiveFilterBarSession,
   AnimationClip, 
   AssetCategory,
+  AssetLibraryFrame,
   AssetLibraryItem,
   BrushSettings,
   BucketSubTool,
@@ -100,15 +111,16 @@ import {
   DEFAULT_ONION_SKIN_CONFIG,
   DEFAULT_ONION_SKIN_TRAIL_CONFIG,
   DitherConfig,
-  DummiePose,
-  DummiePoseTransferOptions,
   DummyOpponent,
   EditableFxRecipe,
   EraserToolOptions,
   EyedropperConfig,
+  FightingControlBindings,
   FightingGameProfileId,
+  FightingMovementConfig,
   Frame,
   FramePhase,
+  FxStudioWorkspaceTab,
   GradientConfig,
   GroundConfig,
   GuidePresetKind,
@@ -123,10 +135,10 @@ import {
   LayerGroup,
   LayerKeyframe,
   LayerMaskType,
+  LayerReferenceConfig,
   LayerType,
   MacroStep,
   MagicWandOptions,
-  MotionTransferOptions,
   MoveSubTool,
   MoveToolOptions,
   NewProjectConfig,
@@ -179,6 +191,7 @@ import {
   VectorRasterConfirmMode,
   VectorToolConfig,
   WheelNavigationMode,
+  WorkModeVisualPreferences,
   ZoomCommand,
   ZoomToolMode
 } from './types';
@@ -199,6 +212,11 @@ import {
   WORK_MODE_ORDER,
   buildModeTemplateLayers,
   generateModeGuides,
+  getContrastTextForHex,
+  loadWorkModeVisualPreferences,
+  normalizeProjectWorkMode,
+  resolveEffectiveModeAccent,
+  saveWorkModeVisualPreferences,
 } from './utils/workModesEngine';
 import {
   PERSPECTIVE_TYPE_META,
@@ -210,6 +228,11 @@ import {
   renderProjectThumbnailDataUrl,
   saveGuidesConfig,
 } from './utils/guidesEngine';
+import {
+  loadFightingControlBindings,
+  loadFightingMovementConfig,
+  saveFightingMovementConfig,
+} from './utils/fightingStudioEngine';
 import {
   DEFAULT_BUCKET_OPTIONS,
   DEFAULT_ERASER_OPTIONS,
@@ -280,9 +303,10 @@ import {
   applyGalleryFilterToGrid,
 } from './utils/colorFilters';
 import {
-  BUILTIN_ASSET_PRESETS,
+  isAudioCategory,
   loadAssetFolders,
   loadUserAssetLibrary,
+  normalizeAssetCategory,
   saveAssetFolders,
   saveUserAssetLibrary,
 } from './utils/assetLibraryPresets';
@@ -358,16 +382,23 @@ import {
   registerTiledStore,
   shouldUseTiledStorage,
 } from './utils/tiledImageEngine';
+import { ImportedReferenceSession } from './utils/referenceAnalysisEngine';
 import {
-  createPresetDummiePose,
-  transferPoseToSpriteGrid,
-} from './utils/dummie25dEngine';
-import { ImportedReferenceSession } from './utils/dummieReferenceEngine';
+  createDefaultReferenceConfig,
+  sessionToReferenceFrames,
+} from './utils/referenceLayerEngine';
 import {
   loadStartupPreferences,
   saveStartupPreferences,
 } from './utils/startupPreferences';
 import { detectHardwareCapabilities } from './utils/canvasMemoryEstimator';
+import {
+  computeAnimationBoundingBox,
+  computeCanvasSizeWithSafetyMargin,
+  expandFramesIfAnimationOverflow,
+  fitFramesToAnimationBoundingBox,
+} from './utils/smartCanvasEngine';
+import { syncPixelFxLibrary } from './utils/pixelFxSyncEngine';
 
 interface OpenDocumentSnapshot {
   name: string;
@@ -565,167 +596,37 @@ function getAcceptForImportMode(mode: ImportMenuMode | null): string {
 }
 
 export default function App() {
-  const [projectName, setProjectName] = useState<string>('K.O. Fighter');
-  // Canvas Dimensions (64x64 high-detail Fighting Game Demo Character)
-  const [canvasWidth, setCanvasWidth] = useState<number>(64);
-  const [canvasHeight, setCanvasHeight] = useState<number>(64);
+  const [initialDemoBundle] = useState(() => createDefaultFighterProject(64, 64, 20));
+  const [projectName, setProjectName] = useState<string>('Saru Kid');
+  // Canvas Dimensions dynamically computed from the union Animation Bounding Box + 20% safety margin
+  const [canvasWidth, setCanvasWidth] = useState<number>(initialDemoBundle.width);
+  const [canvasHeight, setCanvasHeight] = useState<number>(initialDemoBundle.height);
 
-  // Layer Folders + Retro Fighting Movement Groups (8 complete demo animations, 32 frames)
-  const [layerGroups, setLayerGroups] = useState<LayerGroup[]>([
-    {
-      id: 'folder-fx',
-      name: 'FX y Escena',
-      color: '#a855f7',
-      category: 'VFX',
-      frameIndices: [],
-      collapsed: false,
-      visible: true,
-      locked: false,
-      playbackMode: 'loop',
-      fps: 12,
-    },
-    {
-      id: 'folder-character',
-      name: 'Personaje · Kaito',
-      color: '#3b82f6',
-      category: 'Idle',
-      frameIndices: [],
-      collapsed: false,
-      visible: true,
-      locked: false,
-      playbackMode: 'loop',
-      fps: 12,
-    },
-    {
-      id: 'group-idle',
-      name: '[Idle] Guardia',
-      color: '#3b82f6',
-      category: 'Idle',
-      frameIndices: [0, 1, 2, 3],
-      collapsed: false,
-      visible: true,
-      locked: false,
-      playbackMode: 'pingpong',
-      fps: 10,
-    },
-    {
-      id: 'group-walk',
-      name: '[Walk] Caminata',
-      color: '#10b981',
-      category: 'Movement',
-      frameIndices: [4, 5, 6, 7, 8, 9],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'loop',
-      fps: 12,
-    },
-    {
-      id: 'group-run',
-      name: '[Run] Carrera',
-      color: '#06b6d4',
-      category: 'Movement',
-      frameIndices: [10, 11, 12, 13],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'loop',
-      fps: 14,
-    },
-    {
-      id: 'group-jump',
-      name: '[Jump] Salto',
-      color: '#8b5cf6',
-      category: 'Movement',
-      frameIndices: [14, 15, 16, 17],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'once',
-      fps: 10,
-    },
-    {
-      id: 'group-crouch',
-      name: '[Agachado] Guardia Baja',
-      color: '#14b8a6',
-      category: 'Movement',
-      frameIndices: [18, 19, 20],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'pingpong',
-      fps: 10,
-    },
-    {
-      id: 'group-light',
-      name: '[Ataque Ligero] Jab',
-      color: '#f59e0b',
-      category: 'Normal',
-      frameIndices: [21, 22, 23],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'once',
-      fps: 14,
-    },
-    {
-      id: 'group-heavy',
-      name: '[Ataque Fuerte] Dragón',
-      color: '#f97316',
-      category: 'Normal',
-      frameIndices: [24, 25, 26, 27],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'once',
-      fps: 12,
-    },
-    {
-      id: 'group-special',
-      name: '[Especial] Onda Ki',
-      color: '#a855f7',
-      category: 'Special',
-      frameIndices: [28, 29, 30, 31],
-      collapsed: true,
-      visible: true,
-      locked: false,
-      playbackMode: 'once',
-      fps: 12,
-    },
-  ]);
+  // Layer Folders + Complete 44-Animation Fighter Moveset (Unified Capa Personaje + External FX)
+  const [layerGroups, setLayerGroups] = useState<LayerGroup[]>(() => initialDemoBundle.layerGroups);
 
   // Frames & Layers State
-  const [frames, setFrames] = useState<Frame[]>(() => createDefaultFighterFrames(64, 64));
+  const [frames, setFrames] = useState<Frame[]>(() => initialDemoBundle.frames);
   const [currentFrameIndex, setCurrentFrameIndex] = useState<number>(0);
-  const [currentLayerIndex, setCurrentLayerIndex] = useState<number>(2);
+  const [currentLayerIndex, setCurrentLayerIndex] = useState<number>(
+    initialDemoBundle.activeLayerIndex
+  );
   const [selectedFrameIndices, setSelectedFrameIndices] = useState<number[]>([0]);
-  const [selectedLayerIndices, setSelectedLayerIndices] = useState<number[]>([2]);
-  const [activeTrackKey, setActiveTrackKey] = useState<string | null>('trk:demo-body');
+  const [selectedLayerIndices, setSelectedLayerIndices] = useState<number[]>([
+    initialDemoBundle.activeLayerIndex,
+  ]);
+  const [activeTrackKey, setActiveTrackKey] = useState<string | null>(
+    initialDemoBundle.activeTrackKey
+  );
   const [editingMask, setEditingMask] = useState<boolean>(false);
 
   // Animation Clips & Action Tags
-  const [clips, setClips] = useState<AnimationClip[]>([
-    {
-      id: 'clip-hadoken-combo',
-      name: 'Kaito Blaze · Demo Completo (8 Movimientos)',
-      frameIndices: Array.from({ length: 32 }, (_, i) => i),
-      loop: true,
-      fps: 12,
-      playbackMode: 'loop',
-    },
-  ]);
-  const [activeClipId, setActiveClipId] = useState<string>('clip-hadoken-combo');
+  const [clips, setClips] = useState<AnimationClip[]>(() => initialDemoBundle.clips);
+  const [activeClipId, setActiveClipId] = useState<string>(
+    initialDemoBundle.clips[0]?.id || 'clip-fighter-demo-full'
+  );
 
-  const [actionTags, setActionTags] = useState<ActionTag[]>([
-    { id: 'tag-idle', name: 'Idle', color: '#3b82f6', frameIndices: [0, 1, 2, 3], playbackMode: 'pingpong', category: 'Idle' },
-    { id: 'tag-walk', name: 'Walk', color: '#10b981', frameIndices: [4, 5, 6, 7, 8, 9], playbackMode: 'loop', category: 'Movement' },
-    { id: 'tag-run', name: 'Run', color: '#06b6d4', frameIndices: [10, 11, 12, 13], playbackMode: 'loop', category: 'Movement' },
-    { id: 'tag-jump', name: 'Jump', color: '#8b5cf6', frameIndices: [14, 15, 16, 17], playbackMode: 'once', category: 'Movement' },
-    { id: 'tag-crouch', name: 'Agachado', color: '#14b8a6', frameIndices: [18, 19, 20], playbackMode: 'pingpong', category: 'Movement' },
-    { id: 'tag-light', name: 'Ataque ligero', color: '#f59e0b', frameIndices: [21, 22, 23], playbackMode: 'once', category: 'Normal' },
-    { id: 'tag-heavy', name: 'Ataque fuerte', color: '#f97316', frameIndices: [24, 25, 26, 27], playbackMode: 'once', category: 'Normal' },
-    { id: 'tag-special', name: 'Especial simple', color: '#a855f7', frameIndices: [28, 29, 30, 31], playbackMode: 'once', category: 'Special' },
-  ]);
+  const [actionTags, setActionTags] = useState<ActionTag[]>(() => initialDemoBundle.actionTags);
   const [activeActionTagId, setActiveActionTagId] = useState<string | null>(null);
 
   // Playback Mode: 'loop' | 'pingpong' | 'once'
@@ -823,9 +724,11 @@ export default function App() {
   const [canvasEditRect, setCanvasEditRect] = useState<CanvasEditRect>({
     left: 0,
     top: 0,
-    width: 64,
-    height: 64,
+    width: initialDemoBundle.width,
+    height: initialDemoBundle.height,
   });
+  const [animationSafetyMarginPct, setAnimationSafetyMarginPct] = useState<number>(20);
+  const [autoExpandCanvasOnOverflow, setAutoExpandCanvasOnOverflow] = useState<boolean>(true);
   const [canvasEditConfig, setCanvasEditConfig] = useState<CanvasEditConfig>({
     anchor: 'center',
     overflowMode: 'keep',
@@ -981,6 +884,12 @@ export default function App() {
 
   // Project Work Modes & Advanced FX Studio / FX Lab States
   const [workMode, setWorkMode] = useState<ProjectWorkMode>('fighter');
+  const [workModeVisualPrefs, setWorkModeVisualPrefs] = useState<WorkModeVisualPreferences>(() =>
+    loadWorkModeVisualPreferences()
+  );
+  useEffect(() => {
+    saveWorkModeVisualPreferences(workModeVisualPrefs);
+  }, [workModeVisualPrefs]);
   const [stageParallaxConfig, setStageParallaxConfig] = useState<StageParallaxConfig>(
     DEFAULT_STAGE_PARALLAX_CONFIG
   );
@@ -989,7 +898,7 @@ export default function App() {
   const [tilesets, setTilesets] = useState<TilesetCollection[]>(() => createDefaultTilesetLibrary(16));
   const [tileToolConfig, setTileToolConfig] = useState<TileToolConfig>(DEFAULT_TILE_TOOL_CONFIG);
   const [fxStudioModalOpen, setFxStudioModalOpen] = useState<boolean>(false);
-  const [fxStudioTab, setFxStudioTab] = useState<'generator' | 'lab' | 'library'>('generator');
+  const [fxStudioTab, setFxStudioTab] = useState<'generator' | 'lab' | 'library' | FxStudioWorkspaceTab>('generator');
   const [fxStudioInitialRecipe, setFxStudioInitialRecipe] = useState<EditableFxRecipe | null>(null);
   const [lastGeneratedFxRecipe, setLastGeneratedFxRecipe] = useState<EditableFxRecipe | null>(null);
 
@@ -1056,7 +965,9 @@ export default function App() {
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [showHitboxes, setShowHitboxes] = useState<boolean>(true);
   const [showPivot, setShowPivot] = useState<boolean>(false);
-  const [globalPivot, setGlobalPivot] = useState<{ x: number; y: number }>({ x: 32, y: 53 });
+  const [globalPivot, setGlobalPivot] = useState<{ x: number; y: number }>(
+    () => ({ ...initialDemoBundle.globalPivot })
+  );
   const [onionSkinEnabled, setOnionSkinEnabled] = useState<boolean>(true);
   const [onionSkinOpacity, setOnionSkinOpacity] = useState<number>(DEFAULT_ONION_SKIN_CONFIG.globalOpacity);
   const [onionSkinPrev, setOnionSkinPrev] = useState<number>(DEFAULT_ONION_SKIN_CONFIG.prev.count);
@@ -1203,10 +1114,16 @@ export default function App() {
   const [symmetryEnabled, setSymmetryEnabled] = useState<boolean>(false);
   const [symmetryConfig, setSymmetryConfig] = useState<SymmetryConfig>(() => ({
     ...DEFAULT_SYMMETRY_CONFIG,
-    axisX: 31.5,
-    axisY: 31.5,
-    lineP1: { x: 8, y: 8 },
-    lineP2: { x: 54, y: 54 },
+    axisX: initialDemoBundle.width / 2 - 0.5,
+    axisY: initialDemoBundle.height / 2 - 0.5,
+    lineP1: {
+      x: Math.max(1, Math.round(initialDemoBundle.width * 0.14)),
+      y: Math.max(1, Math.round(initialDemoBundle.height * 0.14)),
+    },
+    lineP2: {
+      x: Math.max(2, Math.round(initialDemoBundle.width * 0.86)),
+      y: Math.max(2, Math.round(initialDemoBundle.height * 0.86)),
+    },
   }));
   const symmetryAxis = Math.round(symmetryConfig.axisX);
 
@@ -1220,7 +1137,7 @@ export default function App() {
   const [stageOpacity, setStageOpacity] = useState<number>(0.85);
   const [groundConfig, setGroundConfig] = useState<GroundConfig>({
     visible: true,
-    groundY: 54,
+    groundY: initialDemoBundle.groundY,
     showShadow: true,
   });
 
@@ -1231,21 +1148,10 @@ export default function App() {
     showHurtbox: true,
   });
 
-  // 2.5D Articulated Dummie Manikin State (Default 3/4 view)
-  const [dummiePose, setDummiePose] = useState<DummiePose>(() => createPresetDummiePose('idle'));
-  const handleChangeDummiePose = useCallback((next: DummiePose, _commitHistory?: boolean) => {
-    setDummiePose(next);
-  }, []);
-
-  // Shared Reference Analysis, Motion Transfer & Inbetweens state
+  // Reference Analysis & Reference Layer Import Modal state
   const [refAnalysisSession, setRefAnalysisSession] = useState<ImportedReferenceSession | null>(null);
   const [activeRefAnalysisIndex, setActiveRefAnalysisIndex] = useState<number>(0);
-  const [inbetweenPoseA, setInbetweenPoseA] = useState<DummiePose>(() =>
-    createPresetDummiePose('idle')
-  );
-  const [inbetweenPoseB, setInbetweenPoseB] = useState<DummiePose>(() =>
-    createPresetDummiePose('attack')
-  );
+  const [referenceImportModalOpen, setReferenceImportModalOpen] = useState<boolean>(false);
 
   // Fighting Game Hitstop & Screen Shake (synced with CameraShakeConfig)
   const [combatFx, setCombatFx] = useState<CombatFxConfig>({
@@ -1310,7 +1216,9 @@ export default function App() {
   const [animationFps, setAnimationFps] = useState<number>(12);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [isolateActiveGroup, setIsolateActiveGroup] = useState<boolean>(false);
-  const [activePaletteColors, setActivePaletteColors] = useState<string[]>([]);
+  const [activePaletteColors, setActivePaletteColors] = useState<string[]>(
+    () => [...initialDemoBundle.paletteColors]
+  );
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() => {
     try {
       const raw = localStorage.getItem('pixelclash_recent_projects_v1');
@@ -1319,6 +1227,8 @@ export default function App() {
       return [];
     }
   });
+  const recentProjectsRef = useRef<RecentProjectEntry[]>(recentProjects);
+  recentProjectsRef.current = recentProjects;
   useEffect(() => {
     try {
       localStorage.setItem('pixelclash_recent_projects_v1', JSON.stringify(recentProjects));
@@ -1327,10 +1237,16 @@ export default function App() {
     }
   }, [recentProjects]);
 
+  // Automatic non-blocking PixelFX library catalog sync on startup
+  useEffect(() => {
+    void syncPixelFxLibrary();
+  }, []);
+
   // Rulers, Interactive Guides & Wheel Navigation Mode State
   const [guides, setGuides] = useState<CanvasGuide[]>([]);
   const [selectedGuideId, setSelectedGuideId] = useState<string | null>(null);
   const [guidesConfig, setGuidesConfig] = useState<GuidesConfig>(() => loadGuidesConfig());
+  const guidesConfigRef = useRef<GuidesConfig>(guidesConfig);
   const [guidesModalOpen, setGuidesModalOpen] = useState<boolean>(false);
   const [guidesModalTab, setGuidesModalTab] = useState<GuidesModalTab>('perspective');
   const [wheelNavMode, setWheelNavMode] = useState<WheelNavigationMode>(() => {
@@ -1343,6 +1259,7 @@ export default function App() {
   });
 
   useEffect(() => {
+    guidesConfigRef.current = guidesConfig;
     saveGuidesConfig(guidesConfig);
   }, [guidesConfig]);
 
@@ -1374,7 +1291,8 @@ export default function App() {
   const [savedCustomLayouts, setSavedCustomLayouts] = useState<SavedCustomLayout[]>(() => loadSavedCustomLayouts());
   const [studioStyle, setStudioStyle] = useState<StudioStyleConfig>(() => loadStudioStyle());
   const [layoutModalOpen, setLayoutModalOpen] = useState<boolean>(false);
-  const [layoutModalTab, setLayoutModalTab] = useState<'layout' | 'style' | 'selections' | 'minipreview'>('layout');
+  const [layoutModalTab, setLayoutModalTab] = useState<WorkspaceModalTab>('layout');
+  const [focusedPanelSignal, setFocusedPanelSignal] = useState<{ id: RightPanelId; nonce: number } | null>(null);
 
   // Linked movement across all frames
   const [linkMoveAllFrames, setLinkMoveAllFrames] = useState<boolean>(false);
@@ -1396,6 +1314,7 @@ export default function App() {
   const [clipboard, setClipboard] = useState<ClipboardData | null>(null);
   const [userLibraryItems, setUserLibraryItems] = useState<AssetLibraryItem[]>(() => loadUserAssetLibrary());
   const [assetFolders, setAssetFolders] = useState<string[]>(() => loadAssetFolders());
+  const [saveAssetDraft, setSaveAssetDraft] = useState<SaveAsAssetDraft | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1409,7 +1328,7 @@ export default function App() {
   }, [assetFolders]);
 
   const allLibraryItems = React.useMemo(
-    () => [...userLibraryItems, ...BUILTIN_ASSET_PRESETS],
+    () => [...userLibraryItems],
     [userLibraryItems]
   );
 
@@ -1460,9 +1379,9 @@ export default function App() {
   const [openDocuments, setOpenDocuments] = useState<DocumentTabEntry[]>([
     {
       id: 'doc-initial',
-      name: 'K.O. Fighter',
-      width: 64,
-      height: 64,
+      name: 'Saru Kid',
+      width: initialDemoBundle.width,
+      height: initialDemoBundle.height,
       snapshot: null,
       isDirty: false,
       isNewUnsaved: true,
@@ -1478,6 +1397,7 @@ export default function App() {
   // Document Tab Reorder, Safe Close, Multi-Doc App Exit & Save-As Modals State
   const [draggedDocTabId, setDraggedDocTabId] = useState<string | null>(null);
   const [pendingCloseDocId, setPendingCloseDocId] = useState<string | null>(null);
+  const [pendingWorkModeSwitch, setPendingWorkModeSwitch] = useState<ProjectWorkMode | null>(null);
   const [unsavedAppCloseModalOpen, setUnsavedAppCloseModalOpen] = useState<boolean>(false);
   const [isAppClosingFromDesktop, setIsAppClosingFromDesktop] = useState<boolean>(false);
   const [isBatchSavingDocs, setIsBatchSavingDocs] = useState<boolean>(false);
@@ -1628,6 +1548,17 @@ export default function App() {
   // Hybrid Timeline Markers & Playable Combat Test Mode
   const [timelineMarkers, setTimelineMarkers] = useState<TimelineMarker[]>([]);
   const [combatTestActive, setCombatTestActive] = useState<boolean>(false);
+  const [fightingPanelTestLocked, setFightingPanelTestLocked] = useState<boolean>(false);
+  const isFightingTestLocked = combatTestActive || fightingPanelTestLocked;
+  const [combatControls, setCombatControls] = useState<FightingControlBindings>(() =>
+    loadFightingControlBindings()
+  );
+  const [combatMovement, setCombatMovement] = useState<FightingMovementConfig>(() =>
+    loadFightingMovementConfig()
+  );
+  useEffect(() => {
+    saveFightingMovementConfig(combatMovement);
+  }, [combatMovement]);
 
   // System 3: Custom Shortcuts, Profiles, Macros, Command Palette & Hold-Alt Overlay
   const [shortcutProfileId, setShortcutProfileId] = useState<ShortcutProfileId>(() => loadShortcutProfile());
@@ -1674,7 +1605,7 @@ export default function App() {
     }
   });
 
-  const openLayoutModal = useCallback((tab: 'layout' | 'style' | 'selections' | 'minipreview' = 'layout') => {
+  const openLayoutModal = useCallback((tab: WorkspaceModalTab = 'layout') => {
     setLayoutModalTab(tab);
     setLayoutModalOpen(true);
   }, []);
@@ -1793,8 +1724,18 @@ export default function App() {
     root.style.setProperty('--studio-text', textMain);
     root.style.setProperty('--studio-text-muted', theme.vars.textMuted);
     root.style.setProperty('--studio-icon-color', iconColor);
-    root.style.setProperty('--studio-accent', studioStyle.customAccent || theme.vars.accent);
-    root.style.setProperty('--studio-accent-text', theme.vars.accentText);
+    const baseAccent = studioStyle.customAccent || theme.vars.accent;
+    const effectiveAccent = resolveEffectiveModeAccent(workMode, workModeVisualPrefs, baseAccent);
+    const effectiveAccentText = workModeVisualPrefs.changeColorsWithMode
+      ? getContrastTextForHex(effectiveAccent)
+      : theme.vars.accentText;
+    root.style.setProperty('--studio-accent', effectiveAccent);
+    root.style.setProperty('--studio-accent-text', effectiveAccentText);
+    root.style.setProperty(
+      '--studio-accent-soft',
+      `color-mix(in srgb, ${effectiveAccent} 16%, transparent)`
+    );
+    root.dataset.workMode = normalizeProjectWorkMode(workMode);
     root.style.setProperty('--font-ui', uiFont.family);
     root.style.setProperty('--font-mono', monoFont.family);
     root.style.setProperty('--studio-radius', radius);
@@ -1826,7 +1767,7 @@ export default function App() {
     document.body.style.fontFamily = uiFont.family;
     document.body.style.backgroundColor = bgApp;
     document.body.style.color = textMain;
-  }, [studioStyle]);
+  }, [studioStyle, workMode, workModeVisualPrefs]);
 
   const handleSaveCustomLayout = (name: string) => {
     const newEntry: SavedCustomLayout = {
@@ -1964,10 +1905,27 @@ export default function App() {
   const handleTogglePanelMini = useCallback((id: RightPanelId) => {
     setWorkspaceLayout((prev) => {
       const defaultMain: PanelDockZone = prev.sidebarPosition === 'left' ? 'left-main' : 'right-main';
+      const exists = prev.rightPanels.some((p) => p.id === id);
+      const reg = PANEL_REGISTRY.find((r) => r.id === id);
+      const baseList =
+        exists || !reg
+          ? prev.rightPanels
+          : [
+              ...prev.rightPanels,
+              {
+                id: reg.id,
+                title: reg.title,
+                visible: false,
+                expanded: reg.defaultExpanded,
+                dock: reg.defaultDock,
+              },
+            ];
       return {
         ...prev,
         templateId: 'custom',
-        rightPanels: prev.rightPanels.map((p) => {
+        sidebarPosition: prev.sidebarPosition === 'hidden' ? 'right' : prev.sidebarPosition,
+        totalFreedomMode: reg?.requiresTotalFreedom ? true : prev.totalFreedomMode,
+        rightPanels: baseList.map((p) => {
           if (p.id !== id) return p;
           const curDock = p.dock || defaultMain;
           let nextDock: PanelDockZone;
@@ -1995,11 +1953,46 @@ export default function App() {
   };
 
   const handleToggleRightPanelVisible = (id: RightPanelId) => {
-    setWorkspaceLayout((prev) => ({
-      ...prev,
-      templateId: 'custom',
-      rightPanels: prev.rightPanels.map((p) => (p.id === id ? { ...p, visible: !p.visible } : p)),
-    }));
+    let openedPanel = false;
+    setWorkspaceLayout((prev) => {
+      const exists = prev.rightPanels.some((p) => p.id === id);
+      const reg = PANEL_REGISTRY.find((r) => r.id === id);
+      const baseList =
+        exists || !reg
+          ? prev.rightPanels
+          : [
+              ...prev.rightPanels,
+              {
+                id: reg.id,
+                title: reg.title,
+                visible: false,
+                expanded: reg.defaultExpanded,
+                dock: reg.defaultDock,
+              },
+            ];
+      const nextPanels = baseList.map((p) => {
+        if (p.id !== id) return p;
+        const nextVisible = !p.visible;
+        if (nextVisible) openedPanel = true;
+        return {
+          ...p,
+          visible: nextVisible,
+          expanded: nextVisible ? true : p.expanded,
+        };
+      });
+      return {
+        ...prev,
+        templateId: 'custom',
+        sidebarPosition:
+          openedPanel && prev.sidebarPosition === 'hidden' ? 'right' : prev.sidebarPosition,
+        totalFreedomMode:
+          openedPanel && reg?.requiresTotalFreedom ? true : prev.totalFreedomMode,
+        rightPanels: nextPanels,
+      };
+    });
+    if (openedPanel) {
+      setRightSidebarOpen(true);
+    }
   };
 
   const handleResetDefaultLayout = useCallback(() => {
@@ -2120,6 +2113,10 @@ export default function App() {
   currentLayerIndexRef.current = currentLayerIndex;
   const activeTrackKeyRef = useRef<string | null>(activeTrackKey);
   activeTrackKeyRef.current = activeTrackKey;
+  const animationSafetyMarginPctRef = useRef<number>(animationSafetyMarginPct);
+  animationSafetyMarginPctRef.current = animationSafetyMarginPct;
+  const autoExpandCanvasOnOverflowRef = useRef<boolean>(autoExpandCanvasOnOverflow);
+  autoExpandCanvasOnOverflowRef.current = autoExpandCanvasOnOverflow;
   const selectedVectorPathIdRef = useRef<string | null>(selectedVectorPathId);
   selectedVectorPathIdRef.current = selectedVectorPathId;
   const selectedVectorNodeIdsRef = useRef<string[]>(selectedVectorNodeIds);
@@ -2132,6 +2129,16 @@ export default function App() {
   const [historyLengthState, setHistoryLengthState] = useState<number>(1);
   const [canUndo, setCanUndo] = useState<boolean>(false);
   const [canRedo, setCanRedo] = useState<boolean>(false);
+
+  const markActiveDocumentDirty = useCallback(() => {
+    if (suppressDirtyMarkRef.current) return;
+    const curDocId = activeDocumentIdRef.current;
+    setOpenDocuments((prev) =>
+      prev.some((d) => d.id === curDocId && !d.isDirty)
+        ? prev.map((d) => (d.id === curDocId ? { ...d, isDirty: true } : d))
+        : prev
+    );
+  }, []);
 
   const pushHistorySnapshot = useCallback((override?: Partial<HistorySnapshot>) => {
     const snap: HistorySnapshot = {
@@ -2168,15 +2175,8 @@ export default function App() {
     setHistoryLengthState(nextHistory.length);
     setCanUndo(historyIndexRef.current > 0);
     setCanRedo(false);
-    if (!suppressDirtyMarkRef.current) {
-      const curDocId = activeDocumentIdRef.current;
-      setOpenDocuments((prev) =>
-        prev.some((d) => d.id === curDocId && !d.isDirty)
-          ? prev.map((d) => (d.id === curDocId ? { ...d, isDirty: true } : d))
-          : prev
-      );
-    }
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const markDocumentSaved = useCallback(
     (docId: string, format: SaveAsFormatId, updatedName?: string) => {
@@ -2351,7 +2351,7 @@ export default function App() {
     setLiveCanvasPreview(null);
   }, [currentFrameIndex, currentLayerIndex]);
 
-  // Keep active persistent layer track synchronized when switching frames or playing animations
+  // Keep active persistent layer track synchronized when switching frames or animations
   useEffect(() => {
     const fr = frames[currentFrameIndex];
     if (!fr || !fr.layers || fr.layers.length === 0) return;
@@ -2367,6 +2367,19 @@ export default function App() {
         }
         return;
       }
+      // Track belongs to another independent animation group: select same role/index in current frame
+      const fallbackIdx = Math.max(0, Math.min(fr.layers.length - 1, currentLayerIndexRef.current));
+      const fallbackKey = keys[fallbackIdx] || keys[0] || null;
+      if (fallbackIdx !== currentLayerIndexRef.current) {
+        currentLayerIndexRef.current = fallbackIdx;
+        setCurrentLayerIndex(fallbackIdx);
+        setSelectedLayerIndices([fallbackIdx]);
+      }
+      if (fallbackKey && fallbackKey !== desiredTrackKey) {
+        activeTrackKeyRef.current = fallbackKey;
+        setActiveTrackKey(fallbackKey);
+      }
+      return;
     } else if (keys[currentLayerIndexRef.current]) {
       setActiveTrackKey(keys[currentLayerIndexRef.current]);
       return;
@@ -2384,6 +2397,67 @@ export default function App() {
       setEditingMask(false);
     }
   }, [editingMask, currentLayer?.mask]);
+
+  // Commits updated frames and expands the canvas automatically if any animation frame overflows boundaries
+  const commitFramesWithAutoExpand = useCallback(
+    (updatedFrames: Frame[], recordHistory: boolean = true) => {
+      let finalFrames = updatedFrames;
+      let nextW = canvasWidthRef.current;
+      let nextH = canvasHeightRef.current;
+      let expandedNow = false;
+
+      if (autoExpandCanvasOnOverflowRef.current && !clipOutsideCanvas) {
+        const exp = expandFramesIfAnimationOverflow(
+          updatedFrames,
+          nextW,
+          nextH,
+          animationSafetyMarginPctRef.current,
+          false
+        );
+        if (exp.expanded) {
+          expandedNow = true;
+          finalFrames = exp.frames;
+          nextW = exp.width;
+          nextH = exp.height;
+          canvasWidthRef.current = nextW;
+          canvasHeightRef.current = nextH;
+          setCanvasWidth(nextW);
+          setCanvasHeight(nextH);
+          if (exp.offsetX !== 0 || exp.offsetY !== 0) {
+            setGlobalPivot((prev) => ({
+              x: Math.max(0, Math.min(nextW, prev.x + exp.offsetX)),
+              y: Math.max(0, Math.min(nextH, prev.y + exp.offsetY)),
+            }));
+            setGroundConfig((prev) => ({
+              ...prev,
+              groundY: Math.max(1, Math.min(nextH - 1, prev.groundY + exp.offsetY)),
+            }));
+            const nextGuides = guidesRef.current.map((g) => ({
+              ...g,
+              position: g.orientation === 'vertical' ? g.position + exp.offsetX : g.position + exp.offsetY,
+            }));
+            guidesRef.current = nextGuides;
+            setGuides(nextGuides);
+          }
+          setImportNotification(
+            `Lienzo auto-expandido a ${nextW}×${nextH} px para evitar recortes en la animación`
+          );
+          setTimeout(() => setImportNotification(null), 2600);
+        }
+      }
+
+      framesRef.current = finalFrames;
+      setFrames(finalFrames);
+      if (recordHistory) {
+        pushHistorySnapshot(
+          expandedNow
+            ? { frames: finalFrames, canvasWidth: nextW, canvasHeight: nextH }
+            : { frames: finalFrames }
+        );
+      }
+    },
+    [clipOutsideCanvas, pushHistorySnapshot]
+  );
 
   // Update current layer pixels (auto-syncs if layer isGlobal, preserves off-canvas buffer if enabled)
   const handleUpdateLayerPixels = useCallback(
@@ -2412,11 +2486,9 @@ export default function App() {
       if (editedLayer && (editedLayer as Layer).isGlobal) {
         updated = syncGlobalLayerAcrossFrames(updated, editedLayer);
       }
-      framesRef.current = updated;
-      setFrames(updated);
-      pushHistorySnapshot({ frames: updated });
+      commitFramesWithAutoExpand(updated, true);
     },
-    [currentFrameIndex, currentLayerIndex, clipOutsideCanvas, pushHistorySnapshot, syncGlobalLayerAcrossFrames]
+    [currentFrameIndex, currentLayerIndex, clipOutsideCanvas, commitFramesWithAutoExpand, syncGlobalLayerAcrossFrames]
   );
 
   // Commit tiled high-resolution layer edit (O(1) sparse tile update, zero dense arrays)
@@ -2442,11 +2514,9 @@ export default function App() {
       if (editedLayer && (editedLayer as Layer).isGlobal) {
         updated = syncGlobalLayerAcrossFrames(updated, editedLayer);
       }
-      framesRef.current = updated;
-      setFrames(updated);
-      pushHistorySnapshot({ frames: updated });
+      commitFramesWithAutoExpand(updated, true);
     },
-    [currentFrameIndex, pushHistorySnapshot, syncGlobalLayerAcrossFrames]
+    [currentFrameIndex, commitFramesWithAutoExpand, syncGlobalLayerAcrossFrames]
   );
 
   // Commit Tiles tool paint / erase / replace / autotile edit atomically (pixels + tileMapData)
@@ -2523,15 +2593,13 @@ export default function App() {
           }),
         };
       });
-      framesRef.current = updated;
-      setFrames(updated);
-      pushHistorySnapshot({ frames: updated });
+      commitFramesWithAutoExpand(updated, true);
       setImportNotification(
         `Desplazamiento enlazado aplicado a todos los fotogramas (${dx >= 0 ? `+${dx}` : dx}, ${dy >= 0 ? `+${dy}` : dy}px)`
       );
       setTimeout(() => setImportNotification(null), 2500);
     },
-    [currentFrameIndex, currentLayerIndex, canvasWidth, canvasHeight, clipOutsideCanvas, pushHistorySnapshot]
+    [currentFrameIndex, currentLayerIndex, canvasWidth, canvasHeight, clipOutsideCanvas, commitFramesWithAutoExpand]
   );
 
   // Clear current frame (handles both dense grids and massive tiled layers)
@@ -2583,24 +2651,82 @@ export default function App() {
   }, [canvasWidth, canvasHeight]);
 
   const handleFitCanvasEditToContent = useCallback(() => {
-    const bounds = computeAllFramesContentBounds(framesRef.current, canvasWidth, canvasHeight);
+    const bounds = computeAnimationBoundingBox(framesRef.current, canvasWidth, canvasHeight);
     if (!bounds.hasContent) {
       setImportNotification('El lienzo no contiene píxeles para ajustar');
       setTimeout(() => setImportNotification(null), 2200);
       return;
     }
+    const marginPct = animationSafetyMarginPctRef.current;
+    const sized = computeCanvasSizeWithSafetyMargin(
+      bounds.contentW,
+      bounds.contentH,
+      marginPct,
+      16,
+      16
+    );
     const nextRect: CanvasEditRect = {
-      left: bounds.minX,
-      top: bounds.minY,
-      width: Math.max(1, bounds.maxX - bounds.minX + 1),
-      height: Math.max(1, bounds.maxY - bounds.minY + 1),
+      left: bounds.minX - sized.padLeft,
+      top: bounds.minY - sized.padTop,
+      width: sized.width,
+      height: sized.height,
     };
     setCanvasEditRect(nextRect);
     setImportNotification(
-      `Límites ajustados al contenido: ${nextRect.width}×${nextRect.height} px`
+      `Bounding Box (${bounds.contentW}×${bounds.contentH}) + ${marginPct}% margen → ${nextRect.width}×${nextRect.height} px`
     );
     setTimeout(() => setImportNotification(null), 2400);
   }, [canvasWidth, canvasHeight]);
+
+  const handleFitCanvasToAnimationBounds = useCallback(
+    (marginPctOverride?: number) => {
+      const pct = marginPctOverride ?? animationSafetyMarginPctRef.current;
+      const oldW = canvasWidthRef.current;
+      const oldH = canvasHeightRef.current;
+      const res = fitFramesToAnimationBoundingBox(framesRef.current, oldW, oldH, pct, {
+        minWidth: 16,
+        minHeight: 16,
+      });
+      if (!res.bounds.hasContent) {
+        setImportNotification('El lienzo no contiene píxeles para ajustar');
+        setTimeout(() => setImportNotification(null), 2200);
+        return;
+      }
+      canvasWidthRef.current = res.width;
+      canvasHeightRef.current = res.height;
+      setCanvasWidth(res.width);
+      setCanvasHeight(res.height);
+      framesRef.current = res.frames;
+      setFrames(res.frames);
+      setGlobalPivot((prev) => ({
+        x: Math.max(0, Math.min(res.width, prev.x + res.offsetX)),
+        y: Math.max(0, Math.min(res.height, prev.y + res.offsetY)),
+      }));
+      setGroundConfig((prev) => ({
+        ...prev,
+        groundY: Math.max(1, Math.min(res.height - 1, prev.groundY + res.offsetY)),
+      }));
+      if (res.offsetX !== 0 || res.offsetY !== 0) {
+        const nextGuides = guidesRef.current.map((g) => ({
+          ...g,
+          position: g.orientation === 'vertical' ? g.position + res.offsetX : g.position + res.offsetY,
+        }));
+        guidesRef.current = nextGuides;
+        setGuides(nextGuides);
+      }
+      pushHistorySnapshot({ frames: res.frames, canvasWidth: res.width, canvasHeight: res.height });
+      setImportNotification(
+        `Lienzo ajustado a toda la animación (${res.bounds.contentW}×${res.bounds.contentH}) + ${pct}% margen → ${res.width}×${res.height} px`
+      );
+      setTimeout(() => setImportNotification(null), 2800);
+    },
+    [pushHistorySnapshot]
+  );
+
+  const currentAnimationBounds = useMemo(
+    () => computeAnimationBoundingBox(frames, canvasWidth, canvasHeight),
+    [frames, canvasWidth, canvasHeight]
+  );
 
   const handleApplyCanvasEdit = useCallback(() => {
     const isNoop =
@@ -2888,9 +3014,7 @@ export default function App() {
       };
     });
 
-    framesRef.current = updatedFrames;
-    setFrames(updatedFrames);
-    pushHistorySnapshot({ frames: updatedFrames });
+    commitFramesWithAutoExpand(updatedFrames, true);
     setLastTransformParams({ ...params });
     setTransformSession(null);
   }, [
@@ -3304,6 +3428,7 @@ export default function App() {
         next.unshift(target);
         handleUpdateLayerVectorPaths(next);
       } else if (action === 'flip_h' || action === 'flip_v') {
+        if (target.nodes.length === 0) return;
         const xs = target.nodes.map((n) => n.x);
         const ys = target.nodes.map((n) => n.y);
         const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -3322,6 +3447,7 @@ export default function App() {
         };
         handleUpdateLayerVectorPaths(paths.map((p) => (p.id === target.id ? flipped : p)));
       } else if (action === 'rot_15_cw' || action === 'rot_15_ccw') {
+        if (target.nodes.length === 0) return;
         const angle = (action === 'rot_15_cw' ? 15 : -15) * (Math.PI / 180);
         const cosA = Math.cos(angle);
         const sinA = Math.sin(angle);
@@ -3352,6 +3478,7 @@ export default function App() {
         };
         handleUpdateLayerVectorPaths(paths.map((p) => (p.id === target.id ? rotated : p)));
       } else if (action === 'scale_up' || action === 'scale_down') {
+        if (target.nodes.length === 0) return;
         const s = action === 'scale_up' ? 1.15 : 0.85;
         const xs = target.nodes.map((n) => n.x);
         const ys = target.nodes.map((n) => n.y);
@@ -3506,7 +3633,7 @@ export default function App() {
       const nextDpi = Math.max(1, Math.round(cfg.dpi || 72));
       const finalName = (cfg.name || '').trim() || 'Nuevo Proyecto';
 
-      const effectiveWorkMode: ProjectWorkMode = cfg.workMode || workMode;
+      const effectiveWorkMode: ProjectWorkMode = normalizeProjectWorkMode(cfg.workMode || workMode);
       const profileId = cfg.fightingProfileId;
       const profileSpec =
         profileId && profileId !== 'custom' ? FIGHTING_GAME_PROFILES[profileId] : null;
@@ -3642,15 +3769,46 @@ export default function App() {
       ];
 
       // Never overwrite an active non-blank document when creating a new project: open in a fresh tab!
+      const hasExistingOpenDocs = openDocumentsRef.current.length > 0;
       const curDocFrames = framesRef.current;
       const curTabIsBlank =
+        hasExistingOpenDocs &&
         openDocumentsRef.current.length === 1 &&
         curDocFrames.length === 1 &&
         curDocFrames[0]?.layers.length === 1 &&
         !curDocFrames[0].layers[0].tiledStoreId &&
         curDocFrames[0].layers[0].pixels.every((row) => row.every((cell) => !cell));
 
-      if (!curTabIsBlank) {
+      if (!hasExistingOpenDocs) {
+        const newDocId = `doc-new-${Date.now()}`;
+        setOpenDocuments([
+          {
+            id: newDocId,
+            name: finalName,
+            width: newW,
+            height: newH,
+            snapshot: null,
+            isDirty: false,
+            isNewUnsaved: true,
+            hasSavedLocation: false,
+          },
+        ]);
+        activeDocumentIdRef.current = newDocId;
+        setActiveDocumentId(newDocId);
+        setActionTags([]);
+        setTimelineMarkers([]);
+        setCameraKeyframes([]);
+        setReferences([]);
+        setReferenceGroups([]);
+        if (initialGuides.length === 0) {
+          guidesRef.current = [];
+          setGuides([]);
+        }
+        historyRef.current = [];
+        historyIndexRef.current = -1;
+        setCanUndo(false);
+        setCanRedo(false);
+      } else if (!curTabIsBlank) {
         const prevSnap: OpenDocumentSnapshot = {
           name: projectName,
           width: canvasWidth,
@@ -3834,32 +3992,31 @@ export default function App() {
         hasStoredContent: true,
         thumbnailDataUrl: thumbUrl,
       };
-      setRecentProjects((prev) => {
-        const existing = prev.find(
-          (r) => r.name === entry.name && r.width === entry.width && r.height === entry.height
-        );
-        const mergedEntry: RecentProjectEntry = {
-          ...entry,
-          id: existing?.id || entry.id,
-          pinned: existing?.pinned || false,
-        };
-        const rest = prev.filter((r) => r.id !== mergedEntry.id);
-        const combined = [mergedEntry, ...rest];
-        const pinnedItems = combined.filter((r) => r.pinned);
-        const unpinnedItems = combined.filter((r) => !r.pinned).slice(0, Math.max(0, 16 - pinnedItems.length));
-        const finalList = [...pinnedItems, ...unpinnedItems];
-        writeRecentSnapshot(
-          mergedEntry.id,
-          createdSnapshot,
-          finalList.map((item) => item.id)
-        );
-        void saveRecentProjectPayload({
-          id: mergedEntry.id,
-          snapshot: createdSnapshot,
-          updatedAt: nowMs,
-        }).then(() => pruneRecentProjectPayloads(finalList.map((item) => item.id)));
-        return finalList;
-      });
+      const prevRecents = recentProjectsRef.current;
+      const existingRecent = prevRecents.find(
+        (r) => r.name === entry.name && r.width === entry.width && r.height === entry.height
+      );
+      const mergedEntry: RecentProjectEntry = {
+        ...entry,
+        id: existingRecent?.id || entry.id,
+        pinned: existingRecent?.pinned || false,
+      };
+      const restCreated = prevRecents.filter((r) => r.id !== mergedEntry.id);
+      const combinedCreated = [mergedEntry, ...restCreated];
+      const pinnedCreated = combinedCreated.filter((r) => r.pinned);
+      const unpinnedCreated = combinedCreated
+        .filter((r) => !r.pinned)
+        .slice(0, Math.max(0, 16 - pinnedCreated.length));
+      const finalCreatedList = [...pinnedCreated, ...unpinnedCreated];
+      recentProjectsRef.current = finalCreatedList;
+      setRecentProjects(finalCreatedList);
+      const keepCreatedIds = finalCreatedList.map((item) => item.id);
+      writeRecentSnapshot(mergedEntry.id, createdSnapshot, keepCreatedIds);
+      void saveRecentProjectPayload({
+        id: mergedEntry.id,
+        snapshot: createdSnapshot,
+        updatedAt: nowMs,
+      }).then(() => pruneRecentProjectPayloads(keepCreatedIds));
 
       setImportNotification(
         `¡Proyecto "${finalName}" (${newW}×${newH} px · ${nextDpi} DPI${useTiled ? ' · Motor por Bloques' : ''}) creado!`
@@ -3942,71 +4099,71 @@ export default function App() {
         ? 'cached_blob'
         : 'project_snapshot';
 
-      let resolvedId = opts.replaceRecentId || `recent-${nowMs}`;
-      setRecentProjects((prev) => {
-        const existingById = opts.replaceRecentId
-          ? prev.find((r) => r.id === opts.replaceRecentId)
-          : undefined;
-        const existingByPath = opts.diskPath
-          ? prev.find((r) => r.diskPath && r.diskPath.toLowerCase() === opts.diskPath!.toLowerCase())
-          : undefined;
-        const existingByName = prev.find(
-          (r) =>
-            r.name.toLowerCase() === opts.name.toLowerCase() &&
-            r.width === opts.width &&
-            r.height === opts.height &&
-            (r.fileFormat || 'pcs') === ext
-        );
-        const existing = existingById || existingByPath || existingByName;
-        resolvedId = existing?.id || resolvedId;
+      const prevRecents = recentProjectsRef.current;
+      const existingById = opts.replaceRecentId
+        ? prevRecents.find((r) => r.id === opts.replaceRecentId)
+        : undefined;
+      const existingByPath = opts.diskPath
+        ? prevRecents.find((r) => r.diskPath && r.diskPath.toLowerCase() === opts.diskPath!.toLowerCase())
+        : undefined;
+      const existingByName = prevRecents.find(
+        (r) =>
+          r.name.toLowerCase() === opts.name.toLowerCase() &&
+          r.width === opts.width &&
+          r.height === opts.height &&
+          (r.fileFormat || 'pcs') === ext
+      );
+      const existing = existingById || existingByPath || existingByName;
+      const resolvedId = existing?.id || opts.replaceRecentId || `recent-${nowMs}`;
 
-        const nextEntry: RecentProjectEntry = {
+      const nextEntry: RecentProjectEntry = {
+        id: resolvedId,
+        name: opts.name,
+        width: opts.width,
+        height: opts.height,
+        category: opts.category || existing?.category || 'Proyecto PixelClash',
+        openedAt,
+        modifiedAt,
+        modifiedTimestamp: modTs,
+        fileSize: opts.fileSize ?? existing?.fileSize,
+        frameCount: opts.frames.length,
+        layerCount,
+        path: opts.diskPath || opts.path || existing?.path || `Proyectos/${safeSlug}.${ext}`,
+        diskPath: opts.diskPath || existing?.diskPath,
+        fileFormat: ext,
+        sourceKind,
+        hasStoredContent: Boolean(opts.snapshot || opts.fileBlob || opts.fileHandle || opts.diskPath),
+        pinned: existing?.pinned || false,
+        thumbnailDataUrl: thumbUrl || existing?.thumbnailDataUrl,
+      };
+      const rest = prevRecents.filter((r) => r.id !== resolvedId);
+      const combined = [nextEntry, ...rest];
+      const pinnedItems = combined.filter((r) => r.pinned);
+      const unpinnedItems = combined
+        .filter((r) => !r.pinned)
+        .slice(0, Math.max(0, 16 - pinnedItems.length));
+      const finalList = [...pinnedItems, ...unpinnedItems];
+      const keepIds = finalList.map((item) => item.id);
+
+      recentProjectsRef.current = finalList;
+      setRecentProjects(finalList);
+
+      if (opts.snapshot) {
+        writeRecentSnapshot(resolvedId, opts.snapshot, keepIds);
+      }
+      if (opts.snapshot || opts.fileBlob || opts.fileHandle || opts.diskPath) {
+        void saveRecentProjectPayload({
           id: resolvedId,
-          name: opts.name,
-          width: opts.width,
-          height: opts.height,
-          category: opts.category || 'Proyecto PixelClash',
-          openedAt,
-          modifiedAt,
-          modifiedTimestamp: modTs,
-          fileSize: opts.fileSize ?? existing?.fileSize,
-          frameCount: opts.frames.length,
-          layerCount,
-          path: opts.diskPath || opts.path || existing?.path || `Proyectos/${safeSlug}.${ext}`,
-          diskPath: opts.diskPath || existing?.diskPath,
-          fileFormat: ext,
-          sourceKind,
-          hasStoredContent: Boolean(opts.snapshot || opts.fileBlob || opts.fileHandle || opts.diskPath),
-          pinned: existing?.pinned || false,
-          thumbnailDataUrl: thumbUrl || existing?.thumbnailDataUrl,
-        };
-        const rest = prev.filter((r) => r.id !== resolvedId);
-        const combined = [nextEntry, ...rest];
-        const pinnedItems = combined.filter((r) => r.pinned);
-        const unpinnedItems = combined
-          .filter((r) => !r.pinned)
-          .slice(0, Math.max(0, 16 - pinnedItems.length));
-        const finalList = [...pinnedItems, ...unpinnedItems];
-        const keepIds = finalList.map((item) => item.id);
-
-        if (opts.snapshot) {
-          writeRecentSnapshot(resolvedId, opts.snapshot, keepIds);
-        }
-        if (opts.snapshot || opts.fileBlob || opts.fileHandle || opts.diskPath) {
-          void saveRecentProjectPayload({
-            id: resolvedId,
-            snapshot: opts.snapshot,
-            fileBlob: opts.fileBlob,
-            fileName: opts.fileName || `${safeSlug}.${ext}`,
-            fileMime: opts.fileBlob?.type,
-            fileLastModified: modTs,
-            fileHandle: opts.fileHandle,
-            diskPath: opts.diskPath,
-            updatedAt: nowMs,
-          }).then(() => pruneRecentProjectPayloads(keepIds));
-        }
-        return finalList;
-      });
+          snapshot: opts.snapshot,
+          fileBlob: opts.fileBlob,
+          fileName: opts.fileName || `${safeSlug}.${ext}`,
+          fileMime: opts.fileBlob?.type,
+          fileLastModified: modTs,
+          fileHandle: opts.fileHandle,
+          diskPath: opts.diskPath,
+          updatedAt: nowMs,
+        }).then(() => pruneRecentProjectPayloads(keepIds));
+      }
     },
     []
   );
@@ -4072,21 +4229,28 @@ export default function App() {
   }, []);
 
   const handleRemoveRecentProject = useCallback((id: string) => {
-    setRecentProjects((prev) => prev.filter((item) => item.id !== id));
+    setRecentProjects((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      recentProjectsRef.current = next;
+      return next;
+    });
     removeRecentSnapshot(id);
   }, []);
 
   const handleClearRecentProjects = useCallback(() => {
-    setRecentProjects((prev) => {
-      const hasUnpinned = prev.some((r) => !r.pinned);
-      if (hasUnpinned) {
-        prev.filter((r) => !r.pinned).forEach((r) => removeRecentSnapshot(r.id));
-        return prev.filter((r) => r.pinned);
-      }
-      prev.forEach((r) => removeRecentSnapshot(r.id));
+    const current = recentProjectsRef.current;
+    const hasUnpinned = current.some((r) => !r.pinned);
+    if (hasUnpinned) {
+      current.filter((r) => !r.pinned).forEach((r) => removeRecentSnapshot(r.id));
+      const kept = current.filter((r) => r.pinned);
+      recentProjectsRef.current = kept;
+      setRecentProjects(kept);
+    } else {
+      current.forEach((r) => removeRecentSnapshot(r.id));
       void clearAllRecentProjectPayloads();
-      return [];
-    });
+      recentProjectsRef.current = [];
+      setRecentProjects([]);
+    }
     setImportNotification('Lista de archivos recientes actualizada.');
     setTimeout(() => setImportNotification(null), 2400);
   }, []);
@@ -4116,7 +4280,8 @@ export default function App() {
     const next = guidesRef.current.map((g) => (g.id === id ? { ...g, ...patch } : g));
     guidesRef.current = next;
     setGuides(next);
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleDuplicateGuide = useCallback(
     (id: string) => {
@@ -4151,10 +4316,21 @@ export default function App() {
     [pushHistorySnapshot]
   );
 
+  const isAutoProfileOrPresetGuide = useCallback((g: CanvasGuide) => {
+    return (
+      g.id.startsWith('fg-guide-') ||
+      g.id.startsWith('mode-') ||
+      Boolean(g.preset)
+    );
+  }, []);
+
   const handleApplyGuidePreset = useCallback(
-    (kind: GuidePresetKind, replaceExisting: boolean = false) => {
+    (kind: GuidePresetKind, replaceExisting: boolean = true) => {
       const generated = createGuidePreset(kind, canvasWidth, canvasHeight);
-      const next = replaceExisting ? generated : [...guidesRef.current, ...generated];
+      const preserved = replaceExisting
+        ? guidesRef.current.filter((g) => !isAutoProfileOrPresetGuide(g))
+        : guidesRef.current;
+      const next = [...preserved, ...generated];
       guidesRef.current = next;
       setGuides(next);
       setGuidesConfig((prev) => ({ ...prev, showGuides: true, showRulers: true }));
@@ -4168,7 +4344,7 @@ export default function App() {
       setImportNotification(`${labels[kind]} aplicadas (${generated.length} guías).`);
       setTimeout(() => setImportNotification(null), 2800);
     },
-    [canvasWidth, canvasHeight, pushHistorySnapshot]
+    [canvasWidth, canvasHeight, isAutoProfileOrPresetGuide, pushHistorySnapshot]
   );
 
   const handleClearAllGuides = useCallback(() => {
@@ -4232,6 +4408,8 @@ export default function App() {
         references,
         referenceGroups,
         timelineMarkers,
+        guides: guidesRef.current,
+        workMode,
       };
       const bytes = await exportProjectAsPcs(pcsProject);
       const baseName = projectName.toLowerCase().replace(/\s+/g, '_') || 'fighter_project';
@@ -4421,7 +4599,7 @@ export default function App() {
     a.href = url;
     a.download = fileName;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     recordRecentProject({
       name: projectName,
       width: canvasWidth,
@@ -4590,23 +4768,63 @@ export default function App() {
     pushHistory(nextFrames);
   };
 
-  // Duplicate frame
+  // Duplicate frame (syncs refs, groups, clips, markers & camera keyframes)
   const handleDuplicateFrame = (index: number = currentFrameIndex) => {
-    const target = frames[index];
+    const curFrames = framesRef.current;
+    const target = curFrames[index];
     if (!target) return;
     const duplicated: Frame = {
       ...JSON.parse(JSON.stringify(target)),
       id: `frame-${Date.now()}`,
       name: `${target.name} (Copia)`,
     };
-    const nextFrames = [...frames];
-    nextFrames.splice(index + 1, 0, duplicated);
+    const nextFrames = [...curFrames];
+    const insertAt = index + 1;
+    nextFrames.splice(insertAt, 0, duplicated);
+    framesRef.current = nextFrames;
+    currentFrameIndexRef.current = insertAt;
     setFrames(nextFrames);
-    setCurrentFrameIndex(index + 1);
-    pushHistory(nextFrames);
+    setCurrentFrameIndex(insertAt);
+    setSelectedFrameIndices([insertAt]);
+
+    const nextGroups = layerGroups.map((g) => {
+      const raw = g.frameIndices || [];
+      const shifted = raw.map((fi) => (fi > index ? fi + 1 : fi));
+      if (raw.includes(index) && !shifted.includes(insertAt)) shifted.push(insertAt);
+      shifted.sort((a, b) => a - b);
+      return { ...g, frameIndices: shifted };
+    });
+    setLayerGroups(nextGroups);
+    setClips((prev) =>
+      prev.map((c) => {
+        const raw = c.frameIndices || [];
+        const shifted = raw.map((fi) => (fi > index ? fi + 1 : fi));
+        if (raw.includes(index) && !shifted.includes(insertAt)) shifted.push(insertAt);
+        shifted.sort((a, b) => a - b);
+        return { ...c, frameIndices: shifted };
+      })
+    );
+    const nextMarkers = timelineMarkers.map((m) => ({
+      ...m,
+      frameIndex: m.frameIndex > index ? m.frameIndex + 1 : m.frameIndex,
+    }));
+    setTimelineMarkers(nextMarkers);
+    const nextCamKfs = cameraKeyframes.map((k) => ({
+      ...k,
+      frameIndex: k.frameIndex > index ? k.frameIndex + 1 : k.frameIndex,
+    }));
+    setCameraKeyframes(nextCamKfs);
+
+    pushHistorySnapshot({
+      frames: nextFrames,
+      currentFrameIndex: insertAt,
+      layerGroups: nextGroups,
+      timelineMarkers: nextMarkers,
+      cameraKeyframes: nextCamKfs,
+    });
   };
 
-  // Delete frame (safe ref + full undo snapshot)
+  // Delete frame (safe ref + syncs groups, clips, markers, camera keyframes & full undo snapshot)
   const handleDeleteFrame = (index: number = currentFrameIndex) => {
     const curFrames = framesRef.current;
     if (curFrames.length <= 1) return;
@@ -4617,7 +4835,40 @@ export default function App() {
     setFrames(nextFrames);
     setCurrentFrameIndex(nextIdx);
     setSelectedFrameIndices([nextIdx]);
-    pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: nextIdx });
+
+    const shiftAfterDelete = (indices: number[]) =>
+      indices
+        .filter((fi) => fi !== index)
+        .map((fi) => (fi > index ? fi - 1 : fi))
+        .sort((a, b) => a - b);
+
+    const nextGroups = layerGroups.map((g) => ({
+      ...g,
+      frameIndices: shiftAfterDelete(g.frameIndices || []),
+    }));
+    setLayerGroups(nextGroups);
+    setClips((prev) =>
+      prev.map((c) => ({
+        ...c,
+        frameIndices: shiftAfterDelete(c.frameIndices || []),
+      }))
+    );
+    const nextMarkers = timelineMarkers
+      .filter((m) => m.frameIndex !== index)
+      .map((m) => ({ ...m, frameIndex: m.frameIndex > index ? m.frameIndex - 1 : m.frameIndex }));
+    setTimelineMarkers(nextMarkers);
+    const nextCamKfs = cameraKeyframes
+      .filter((k) => k.frameIndex !== index)
+      .map((k) => ({ ...k, frameIndex: k.frameIndex > index ? k.frameIndex - 1 : k.frameIndex }));
+    setCameraKeyframes(nextCamKfs);
+
+    pushHistorySnapshot({
+      frames: nextFrames,
+      currentFrameIndex: nextIdx,
+      layerGroups: nextGroups,
+      timelineMarkers: nextMarkers,
+      cameraKeyframes: nextCamKfs,
+    });
   };
 
   // Reorder frames via drag & drop while keeping groups, clips, markers, and selection synced
@@ -4694,12 +4945,14 @@ export default function App() {
           : f
       )
     );
+    markActiveDocumentDirty();
   };
 
   const handleChangeFramePhase = (index: number, phase: FramePhase) => {
     setFrames((prev) =>
       prev.map((f, i) => (i === index ? { ...f, phase } : f))
     );
+    markActiveDocumentDirty();
   };
 
   const handleReplaceColor = (targetColor: string, newColor: string) => {
@@ -4745,27 +4998,41 @@ export default function App() {
       name: defaultName,
       visible: true,
       locked: layerType === 'reference',
-      opacity: layerType === 'temp' ? 0.65 : 1,
+      opacity: layerType === 'temp' ? 0.65 : layerType === 'reference' ? 0.75 : 1,
       fillOpacity: 1,
       blendMode: 'normal',
       layerType,
       adjustment: layerType === 'adjustment' ? { ...DEFAULT_ADJUSTMENT_CONFIG } : undefined,
+      referenceConfig:
+        layerType === 'reference' ? createDefaultReferenceConfig({ sourceKind: 'empty' }) : undefined,
       pixels: createEmptyGrid(canvasWidth, canvasHeight),
     };
-    const nextIdx = curFrame.layers.length;
-    const updated = prevFrames.map((f, i) =>
-      i === currentFrameIndex ? { ...f, layers: [...f.layers, newLayer] } : f
-    );
+    const isRef = layerType === 'reference';
+    const insertIdx = isRef
+      ? (() => {
+          let pos = 0;
+          while (pos < curFrame.layers.length && curFrame.layers[pos]?.layerType === 'reference') {
+            pos += 1;
+          }
+          return pos;
+        })()
+      : curFrame.layers.length;
+    const updated = prevFrames.map((f, i) => {
+      if (i !== currentFrameIndex) return f;
+      const nextLayers = [...f.layers];
+      nextLayers.splice(insertIdx, 0, newLayer);
+      return { ...f, layers: nextLayers };
+    });
     const nextTrackKey = `trk:${trackId}`;
     framesRef.current = updated;
-    currentLayerIndexRef.current = nextIdx;
+    currentLayerIndexRef.current = insertIdx;
     activeTrackKeyRef.current = nextTrackKey;
     setFrames(updated);
-    setCurrentLayerIndex(nextIdx);
-    setSelectedLayerIndices([nextIdx]);
+    setCurrentLayerIndex(insertIdx);
+    setSelectedLayerIndices([insertIdx]);
     setActiveTrackKey(nextTrackKey);
     setEditingMask(false);
-    pushHistorySnapshot({ frames: updated, currentLayerIndex: nextIdx });
+    pushHistorySnapshot({ frames: updated, currentLayerIndex: insertIdx });
   };
 
   const handleSelectLayerWithTrack = useCallback((index: number) => {
@@ -4878,6 +5145,7 @@ export default function App() {
     });
     framesRef.current = updated;
     setFrames(updated);
+    markActiveDocumentDirty();
   };
 
   const handleToggleLayerLock = (index: number) => {
@@ -4903,6 +5171,7 @@ export default function App() {
     });
     framesRef.current = updated;
     setFrames(updated);
+    markActiveDocumentDirty();
   };
 
   const handleDeleteLayer = (index: number) => {
@@ -4949,16 +5218,40 @@ export default function App() {
 
       let templateLayer: Layer | null = null;
       let templateIndex = curFrameTarget.layers.length;
+      let templateFrameIdx = curIdx;
       for (let fIdx = 0; fIdx < prev.length; fIdx++) {
         const fKeys = computeFrameLayerTrackKeys(prev[fIdx].layers);
         const foundIdx = fKeys.indexOf(trackKey);
         if (foundIdx >= 0) {
           templateLayer = prev[fIdx].layers[foundIdx];
           templateIndex = foundIdx;
+          templateFrameIdx = fIdx;
           break;
         }
       }
       if (!templateLayer) return;
+
+      // If this track belongs to an independent animation folder whose frames don't contain the current frame,
+      // jump smoothly to that animation's frame instead of inserting a stray cel into the current move!
+      const owningGroup = templateLayer.groupId
+        ? layerGroupsRef.current.find((g) => g.id === templateLayer!.groupId)
+        : undefined;
+      if (owningGroup && owningGroup.frameIndices && owningGroup.frameIndices.length > 0 && !owningGroup.frameIndices.includes(curIdx)) {
+        const targetFrameIdx = owningGroup.frameIndices[0] ?? templateFrameIdx;
+        const targetFrame = prev[targetFrameIdx];
+        if (targetFrame) {
+          const targetKeys = computeFrameLayerTrackKeys(targetFrame.layers);
+          const resolvedLayerIdx = Math.max(0, targetKeys.indexOf(trackKey));
+          currentFrameIndexRef.current = targetFrameIdx;
+          currentLayerIndexRef.current = resolvedLayerIdx;
+          setCurrentFrameIndex(targetFrameIdx);
+          setSelectedFrameIndices([targetFrameIdx]);
+          setCurrentLayerIndex(resolvedLayerIdx);
+          setSelectedLayerIndices([resolvedLayerIdx]);
+          setEditingMask(false);
+          return;
+        }
+      }
 
       const insertIdx = Math.max(0, Math.min(curFrameTarget.layers.length, templateIndex));
       const newCel: Layer = {
@@ -5027,8 +5320,9 @@ export default function App() {
       });
       framesRef.current = updated;
       setFrames(updated);
+      markActiveDocumentDirty();
     },
-    []
+    [markActiveDocumentDirty]
   );
 
   const handleToggleTrackLock = useCallback(
@@ -5060,8 +5354,9 @@ export default function App() {
       });
       framesRef.current = updated;
       setFrames(updated);
+      markActiveDocumentDirty();
     },
-    []
+    [markActiveDocumentDirty]
   );
 
   const handleUpdateTrackMeta = useCallback(
@@ -5210,6 +5505,7 @@ export default function App() {
 
   const handleRenameLayerGroup = (groupId: string, name: string) => {
     setLayerGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, name } : g)));
+    markActiveDocumentDirty();
   };
 
   const handleMoveLayerGroupParent = (groupId: string, parentGroupId: string | null) => {
@@ -5217,12 +5513,28 @@ export default function App() {
     setLayerGroups((prev) =>
       prev.map((g) => (g.id === groupId ? { ...g, parentGroupId } : g))
     );
+    markActiveDocumentDirty();
   };
 
   const handleMergeLayers = useCallback(
     (indices: number[]) => {
-      const sorted = [...new Set(indices)].sort((a, b) => a - b);
-      if (sorted.length < 2) return;
+      const refGroupSet = new Set(
+        layerGroupsRef.current.filter((g) => g.isReferenceGroup).map((g) => g.id)
+      );
+      const activeLayersSnapshot = framesRef.current[currentFrameIndex]?.layers || [];
+      const sorted = [...new Set(indices)]
+        .sort((a, b) => a - b)
+        .filter((idx) => {
+          const l = activeLayersSnapshot[idx];
+          return l && l.layerType !== 'reference' && !(l.groupId && refGroupSet.has(l.groupId));
+        });
+      if (sorted.length < 2) {
+        if (indices.length >= 2) {
+          setImportNotification('Las capas de referencia están protegidas y no pueden fusionarse.');
+          setTimeout(() => setImportNotification(null), 2600);
+        }
+        return;
+      }
       const lowestIdx = sorted[0];
       const mergedSet = new Set(sorted);
       const updated = framesRef.current.map((f, fIdx) => {
@@ -5230,7 +5542,7 @@ export default function App() {
         const composed = createEmptyGrid(canvasWidth, canvasHeight);
         for (const idx of sorted) {
           const l = f.layers[idx];
-          if (!l || l.layerType === 'adjustment') continue;
+          if (!l || l.layerType === 'adjustment' || l.layerType === 'reference') continue;
           const op = (l.opacity ?? 1) * (l.fillOpacity ?? 1);
           const bm = l.blendMode || 'normal';
           for (let y = 0; y < canvasHeight; y++) {
@@ -5280,10 +5592,24 @@ export default function App() {
   );
 
   const handleMergeVisibleLayers = useCallback(() => {
+    const refGroupSet = new Set(
+      layerGroupsRef.current.filter((g) => g.isReferenceGroup).map((g) => g.id)
+    );
     const visibleIndices = currentFrame.layers
-      .map((l, idx) => (l.visible && l.layerType !== 'adjustment' ? idx : -1))
+      .map((l, idx) =>
+        l.visible &&
+        l.layerType !== 'adjustment' &&
+        l.layerType !== 'reference' &&
+        !(l.groupId && refGroupSet.has(l.groupId))
+          ? idx
+          : -1
+      )
       .filter((idx) => idx >= 0);
-    if (visibleIndices.length < 2) return;
+    if (visibleIndices.length < 2) {
+      setImportNotification('Se necesitan al menos 2 capas visibles de dibujo (las referencias se excluyen).');
+      setTimeout(() => setImportNotification(null), 2600);
+      return;
+    }
     handleMergeLayers(visibleIndices);
   }, [currentFrame.layers, handleMergeLayers]);
 
@@ -5507,8 +5833,9 @@ export default function App() {
               }
         )
       );
+      markActiveDocumentDirty();
     },
-    [currentFrameIndex]
+    [currentFrameIndex, markActiveDocumentDirty]
   );
 
   const handleToggleMaskLinked = useCallback(
@@ -5527,8 +5854,9 @@ export default function App() {
               }
         )
       );
+      markActiveDocumentDirty();
     },
-    [currentFrameIndex]
+    [currentFrameIndex, markActiveDocumentDirty]
   );
 
   const handleToggleMaskQuickPreview = useCallback(
@@ -5547,12 +5875,19 @@ export default function App() {
               }
         )
       );
+      markActiveDocumentDirty();
     },
-    [currentFrameIndex]
+    [currentFrameIndex, markActiveDocumentDirty]
   );
 
   const handleRasterizeLayer = useCallback(
     (index: number) => {
+      const target = framesRef.current[currentFrameIndex]?.layers[index];
+      if (target?.layerType === 'reference') {
+        setImportNotification('Las capas de referencia no destructivas no se rasterizan.');
+        setTimeout(() => setImportNotification(null), 2400);
+        return;
+      }
       const updated = framesRef.current.map((f, fIdx) => {
         if (fIdx !== currentFrameIndex) return f;
         return {
@@ -5630,6 +5965,7 @@ export default function App() {
         return { ...g, frameIndices: filtered };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleDeleteLayerGroup = (groupId: string, deleteContent: boolean) => {
@@ -5692,6 +6028,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleToggleGroupLock = (groupId: string) => {
@@ -5713,6 +6050,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleChangeGroupOpacity = (groupId: string, opacity: number) => {
@@ -5720,12 +6058,14 @@ export default function App() {
     setLayerGroups((prev) =>
       prev.map((g) => (g.id === groupId ? { ...g, opacity: clamped } : g))
     );
+    markActiveDocumentDirty();
   };
 
   const handleChangeGroupColor = (groupId: string, color: string) => {
     setLayerGroups((prev) =>
       prev.map((g) => (g.id === groupId ? { ...g, color } : g))
     );
+    markActiveDocumentDirty();
   };
 
   const handleAssignLayerToGroup = (layerIndex: number, groupId: string | null) => {
@@ -5740,6 +6080,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchAssignLayersToGroup = (indices: number[], groupId: string | null) => {
@@ -5754,6 +6095,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchToggleLayerVisibility = (indices: number[]) => {
@@ -5769,6 +6111,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchToggleLayerLock = (indices: number[]) => {
@@ -5784,6 +6127,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchDeleteLayers = (indices: number[]) => {
@@ -5814,16 +6158,21 @@ export default function App() {
           : f
       )
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchChangeFramePhase = (indices: number[], phase: FramePhase) => {
     setFrames((prev) =>
       prev.map((f, i) => (indices.includes(i) ? { ...f, phase } : f))
     );
+    markActiveDocumentDirty();
   };
 
   const handleBatchDuplicateFrames = (indices: number[]) => {
-    const toDuplicate = indices.map((idx) => frames[idx]).filter(Boolean);
+    const validIndices = Array.from(new Set(indices))
+      .filter((idx) => idx >= 0 && idx < frames.length)
+      .sort((a, b) => a - b);
+    const toDuplicate = validIndices.map((idx) => frames[idx]).filter(Boolean);
     if (toDuplicate.length === 0) return;
 
     const clonedFrames: Frame[] = toDuplicate.map((f) => ({
@@ -5832,7 +6181,7 @@ export default function App() {
       name: `${f.name} (Copia)`,
     }));
 
-    const lastIdx = Math.max(...indices);
+    const lastIdx = validIndices[validIndices.length - 1];
     const nextFrames = [...frames];
     nextFrames.splice(lastIdx + 1, 0, ...clonedFrames);
     setFrames(nextFrames);
@@ -5841,14 +6190,16 @@ export default function App() {
 
   const handleBatchDeleteFrames = (indices: number[]) => {
     const curFrames = framesRef.current;
-    if (curFrames.length <= indices.length) return;
-    const nextFrames = curFrames.filter((_, i) => !indices.includes(i));
+    const validSet = new Set(indices.filter((i) => i >= 0 && i < curFrames.length));
+    if (validSet.size === 0 || curFrames.length <= validSet.size) return;
+    const nextFrames = curFrames.filter((_, i) => !validSet.has(i));
+    const nextIdx = Math.max(0, Math.min(nextFrames.length - 1, currentFrameIndexRef.current));
     framesRef.current = nextFrames;
-    currentFrameIndexRef.current = 0;
+    currentFrameIndexRef.current = nextIdx;
     setFrames(nextFrames);
-    setCurrentFrameIndex(0);
-    setSelectedFrameIndices([0]);
-    pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: 0 });
+    setCurrentFrameIndex(nextIdx);
+    setSelectedFrameIndices([nextIdx]);
+    pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: nextIdx });
   };
 
   // Action Tags Handlers
@@ -5862,6 +6213,7 @@ export default function App() {
       category: category || 'Normal'
     };
     setActionTags((prev) => [...prev, newTag]);
+    markActiveDocumentDirty();
   };
 
   const handleDeleteActionTag = (tagId: string) => {
@@ -5885,6 +6237,7 @@ export default function App() {
         };
       })
     );
+    markActiveDocumentDirty();
   };
 
   const reportHelpOrSearchError = useCallback(
@@ -5982,6 +6335,7 @@ export default function App() {
         if (panelId !== 'topbar' && panelId !== 'toolbar') {
           setRightSidebarOpen(true);
         }
+        setFocusedPanelSignal({ id: panelId, nonce: Date.now() });
       } catch (error) {
         reportHelpOrSearchError({ action: 'focus_panel', panelId, error });
       }
@@ -6915,8 +7269,9 @@ export default function App() {
           };
         })
       );
+      markActiveDocumentDirty();
     },
-    [currentFrameIndex, currentLayerIndex]
+    [currentFrameIndex, currentLayerIndex, markActiveDocumentDirty]
   );
 
   const handleBakeAdjustmentLayer = useCallback(() => {
@@ -7320,14 +7675,89 @@ export default function App() {
 
   const handleInsertLibraryItem = useCallback(
     (item: AssetLibraryItem, mode: 'stamp' | 'new_layer', dropX?: number, dropY?: number) => {
-      if (item.category === 'sounds' && item.mediaDataUrl) {
+      if (isAudioCategory(item.category) && item.mediaDataUrl) {
         const audio = new Audio(item.mediaDataUrl);
         audio.play().catch(() => {});
         setImportNotification(`Reproduciendo audio "${item.name}".`);
         setTimeout(() => setImportNotification(null), 2000);
         return;
       }
-      const insertAtBottom = item.category === 'stage';
+
+      if (item.frames && item.frames.length > 1) {
+        const stamp = Date.now();
+        const curFrames = [...framesRef.current];
+        const neededLen = currentFrameIndex + item.frames.length;
+        while (curFrames.length < neededLen) {
+          const tpl = curFrames[curFrames.length - 1] || curFrames[0];
+          curFrames.push({
+            id: `frame-anim-${stamp}-${curFrames.length}`,
+            name: `Frame ${curFrames.length + 1}`,
+            phase: 'neutral',
+            durationTicks: tpl?.durationTicks || 6,
+            hitboxes: [],
+            layers: (tpl?.layers || []).map((l, li) => ({
+              ...l,
+              id: `layer-base-${stamp}-${curFrames.length}-${li}`,
+              pixels: createEmptyGrid(canvasWidth, canvasHeight),
+              offCanvasPixels: undefined,
+            })),
+          });
+        }
+
+        const layerName = `Anim · ${item.name}`;
+        let lastInsertedIdx = 0;
+        const nextFrames = curFrames.map((fr, fIdx) => {
+          const animOffset = fIdx - currentFrameIndex;
+          if (animOffset < 0 || animOffset >= item.frames!.length) return fr;
+          const srcFrame = item.frames![animOffset];
+          const srcGrid = srcFrame.pixels;
+          const fitted = createEmptyGrid(canvasWidth, canvasHeight);
+          const gh = srcGrid.length;
+          const gw = srcGrid[0]?.length || 0;
+          const offsetX =
+            dropX !== undefined ? Math.round(dropX - gw / 2) : Math.floor((canvasWidth - gw) / 2);
+          const offsetY =
+            dropY !== undefined ? Math.round(dropY - gh / 2) : Math.floor((canvasHeight - gh) / 2);
+          for (let y = 0; y < gh; y++) {
+            for (let x = 0; x < gw; x++) {
+              const col = srcGrid[y]?.[x];
+              const nx = x + offsetX;
+              const ny = y + offsetY;
+              if (col && nx >= 0 && nx < canvasWidth && ny >= 0 && ny < canvasHeight) {
+                fitted[ny][nx] = col;
+              }
+            }
+          }
+          const newLayer: Layer = {
+            id: `layer-anim-${stamp}-${fIdx}-${Math.random().toString(36).slice(2, 5)}`,
+            name: layerName,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            pixels: fitted,
+            groupId: activeGroupId ?? currentLayer?.groupId ?? null,
+          };
+          const nextLayers = [...fr.layers, newLayer];
+          if (fIdx === currentFrameIndex) lastInsertedIdx = nextLayers.length - 1;
+          return { ...fr, layers: nextLayers };
+        });
+
+        framesRef.current = nextFrames;
+        currentLayerIndexRef.current = lastInsertedIdx;
+        setFrames(nextFrames);
+        setCurrentLayerIndex(lastInsertedIdx);
+        setSelectedLayerIndices([lastInsertedIdx]);
+        pushHistorySnapshot({ frames: nextFrames, currentLayerIndex: lastInsertedIdx });
+        setImportNotification(
+          `Animación "${item.name}" insertada en Timeline (${item.frames.length} fotogramas).`
+        );
+        setTimeout(() => setImportNotification(null), 3000);
+        return;
+      }
+
+      const insertAtBottom = normalizeAssetCategory(item.category) === 'escenarios';
       handleInsertGeneratedGrid(
         item.pixels,
         mode === 'stamp' ? 'current_layer' : 'new_layer',
@@ -7339,7 +7769,99 @@ export default function App() {
         dropY
       );
     },
-    [handleInsertGeneratedGrid]
+    [
+      activeGroupId,
+      canvasHeight,
+      canvasWidth,
+      currentFrameIndex,
+      currentLayer?.groupId,
+      handleInsertGeneratedGrid,
+      pushHistorySnapshot,
+    ]
+  );
+
+  const handleInsertAssetBundle = useCallback(
+    (items: AssetLibraryItem[], bundleName: string) => {
+      const visualItems = items.filter((it) => !isAudioCategory(it.category));
+      const audioItems = items.filter((it) => isAudioCategory(it.category));
+
+      if (visualItems.length > 0) {
+        const groupId = `folder-bundle-${Date.now()}`;
+        const nextGroup: LayerGroup = {
+          id: groupId,
+          name: `Paquete · ${bundleName}`,
+          color: '#22c55e',
+          category: 'VFX',
+          frameIndices: [],
+          collapsed: false,
+          visible: true,
+          locked: false,
+          playbackMode: 'loop',
+          fps: 12,
+        };
+        const nextGroups = [...layerGroups, nextGroup];
+        setLayerGroups(nextGroups);
+
+        const createdLayers: Layer[] = visualItems.map((item, idx) => {
+          const fitted = createEmptyGrid(canvasWidth, canvasHeight);
+          const gh = item.pixels.length;
+          const gw = item.pixels[0]?.length || 0;
+          const offsetX = Math.floor((canvasWidth - gw) / 2);
+          const offsetY = Math.floor((canvasHeight - gh) / 2);
+          for (let y = 0; y < gh; y++) {
+            for (let x = 0; x < gw; x++) {
+              const col = item.pixels[y]?.[x];
+              const nx = x + offsetX;
+              const ny = y + offsetY;
+              if (col && nx >= 0 && nx < canvasWidth && ny >= 0 && ny < canvasHeight) {
+                fitted[ny][nx] = col;
+              }
+            }
+          }
+          return {
+            id: `layer-bundle-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+            name: item.name,
+            visible: true,
+            locked: false,
+            opacity: 1,
+            fillOpacity: 1,
+            blendMode: 'normal',
+            pixels: fitted,
+            groupId,
+          };
+        });
+
+        const updatedFrames = framesRef.current.map((f, fIdx) =>
+          fIdx === currentFrameIndex
+            ? { ...f, layers: [...f.layers, ...createdLayers] }
+            : f
+        );
+        const topIdx = (updatedFrames[currentFrameIndex]?.layers.length || 1) - 1;
+        framesRef.current = updatedFrames;
+        currentLayerIndexRef.current = topIdx;
+        setFrames(updatedFrames);
+        setCurrentLayerIndex(topIdx);
+        setSelectedLayerIndices([topIdx]);
+        pushHistorySnapshot({
+          frames: updatedFrames,
+          layerGroups: nextGroups,
+          currentLayerIndex: topIdx,
+        });
+      }
+
+      if (audioItems.length > 0 && audioItems[0].mediaDataUrl) {
+        const audio = new Audio(audioItems[0].mediaDataUrl);
+        audio.play().catch(() => {});
+      }
+
+      setImportNotification(
+        `Paquete "${bundleName}" aplicado (${visualItems.length} capas${
+          audioItems.length > 0 ? ` + ${audioItems.length} audio` : ''
+        }).`
+      );
+      setTimeout(() => setImportNotification(null), 3200);
+    },
+    [canvasWidth, canvasHeight, currentFrameIndex, layerGroups, pushHistorySnapshot]
   );
 
   const handleDropLibraryAssetAt = useCallback(
@@ -7355,7 +7877,7 @@ export default function App() {
       grid: (string | null)[][],
       width: number,
       height: number,
-      category: AssetCategory = 'vfx',
+      category: AssetCategory = 'fx',
       origin: 'ai' | 'user' = 'user',
       folder: string = 'General',
       tags: string[] = []
@@ -7470,6 +7992,290 @@ export default function App() {
     [pushHistorySnapshot]
   );
 
+  const cropGridToNonEmpty = useCallback((grid: (string | null)[][]): (string | null)[][] => {
+    const b = computeGridContentBounds(grid);
+    if (b.empty) return grid.map((r) => [...r]);
+    const out: (string | null)[][] = [];
+    for (let y = b.minY; y <= b.maxY; y++) {
+      const row: (string | null)[] = [];
+      for (let x = b.minX; x <= b.maxX; x++) {
+        row.push(grid[y]?.[x] ?? null);
+      }
+      out.push(row);
+    }
+    return out;
+  }, []);
+
+  const openSaveSelectionAsAsset = useCallback(() => {
+    if (!currentLayer || !selection || !selection.active) return;
+    const minX = Math.max(0, Math.min(selection.startX, selection.endX));
+    const maxX = Math.min(canvasWidth - 1, Math.max(selection.startX, selection.endX));
+    const minY = Math.max(0, Math.min(selection.startY, selection.endY));
+    const maxY = Math.min(canvasHeight - 1, Math.max(selection.startY, selection.endY));
+    const w = Math.max(1, maxX - minX + 1);
+    const h = Math.max(1, maxY - minY + 1);
+    const cropped: (string | null)[][] = [];
+    for (let y = minY; y <= maxY; y++) {
+      const row: (string | null)[] = [];
+      for (let x = minX; x <= maxX; x++) {
+        if (selection.mask && !selection.mask[y]?.[x]) row.push(null);
+        else row.push(currentLayer.pixels[y]?.[x] ?? null);
+      }
+      cropped.push(row);
+    }
+    setSaveAssetDraft({
+      suggestedName: `${currentLayer.name || 'Selección'} · Sel`,
+      suggestedCategory: 'personajes',
+      suggestedTags: ['#Selección', '#Sprite'],
+      sourceKind: 'selection',
+      width: w,
+      height: h,
+      pixels: cropped,
+    });
+  }, [currentLayer, selection, canvasWidth, canvasHeight]);
+
+  const openSaveLayerAsAsset = useCallback(
+    (layerIdx?: number) => {
+      const targetIdx = layerIdx ?? currentLayerIndex;
+      const target = currentFrame.layers[targetIdx] || currentLayer;
+      if (!target) return;
+      const cropped = cropGridToNonEmpty(target.pixels);
+      const isFxLayer = Boolean(target.fxRecipe);
+      setSaveAssetDraft({
+        suggestedName: target.name || 'Capa',
+        suggestedCategory: isFxLayer ? 'fx' : 'personajes',
+        suggestedTags: [isFxLayer ? '#FX' : '#Capa'],
+        sourceKind: isFxLayer ? 'fx' : 'layer',
+        width: cropped[0]?.length || canvasWidth,
+        height: cropped.length || canvasHeight,
+        pixels: cropped,
+      });
+    },
+    [currentLayerIndex, currentFrame.layers, currentLayer, cropGridToNonEmpty, canvasWidth, canvasHeight]
+  );
+
+  const openSaveFxAsAsset = useCallback(
+    (layerIdx: number) => {
+      const target = currentFrame.layers[layerIdx];
+      if (!target) return;
+      const cropped = cropGridToNonEmpty(target.pixels);
+      setSaveAssetDraft({
+        suggestedName: target.name || 'Efecto FX',
+        suggestedCategory: 'fx',
+        suggestedTags: ['#FX', '#VFX'],
+        sourceKind: 'fx',
+        width: cropped[0]?.length || canvasWidth,
+        height: cropped.length || canvasHeight,
+        pixels: cropped,
+      });
+    },
+    [currentFrame.layers, cropGridToNonEmpty, canvasWidth, canvasHeight]
+  );
+
+  const openSaveGroupAsAsset = useCallback(
+    (groupId: string) => {
+      const group = layerGroups.find((g) => g.id === groupId);
+      if (!group) return;
+      const allowedGroupIds = new Set<string>([groupId]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const g of layerGroups) {
+          if (g.parentGroupId && allowedGroupIds.has(g.parentGroupId) && !allowedGroupIds.has(g.id)) {
+            allowedGroupIds.add(g.id);
+            added = true;
+          }
+        }
+      }
+      const groupLayers = currentFrame.layers.filter(
+        (l) => l.groupId && allowedGroupIds.has(l.groupId)
+      );
+      if (groupLayers.length === 0) return;
+      const tempFrame: Frame = {
+        ...currentFrame,
+        layers: groupLayers,
+      };
+      const comp = compositeFrame(tempFrame, canvasWidth, canvasHeight, currentFrameIndex, false, layerGroups);
+      const cropped = cropGridToNonEmpty(comp);
+      setSaveAssetDraft({
+        suggestedName: group.name || 'Grupo',
+        suggestedCategory: 'personajes',
+        suggestedTags: ['#Grupo', '#Compuesto'],
+        sourceKind: 'group',
+        width: cropped[0]?.length || canvasWidth,
+        height: cropped.length || canvasHeight,
+        pixels: cropped,
+      });
+    },
+    [layerGroups, currentFrame, currentFrameIndex, canvasWidth, canvasHeight, cropGridToNonEmpty]
+  );
+
+  const openSaveCanvasAsAsset = useCallback(() => {
+    const comp = compositeFrame(currentFrame, canvasWidth, canvasHeight, currentFrameIndex, false, layerGroups);
+    const cropped = cropGridToNonEmpty(comp);
+    setSaveAssetDraft({
+      suggestedName: `${projectName || 'Lienzo'} · F${currentFrameIndex + 1}`,
+      suggestedCategory: 'escenarios',
+      suggestedTags: ['#Lienzo', '#Sprite'],
+      sourceKind: 'canvas',
+      width: cropped[0]?.length || canvasWidth,
+      height: cropped.length || canvasHeight,
+      pixels: cropped,
+    });
+  }, [currentFrame, canvasWidth, canvasHeight, layerGroups, cropGridToNonEmpty, projectName, currentFrameIndex]);
+
+  const openSaveFrameAsAsset = useCallback(
+    (frameIndex: number) => {
+      const fr = framesRef.current[frameIndex];
+      if (!fr) return;
+      const comp = compositeFrame(fr, canvasWidth, canvasHeight, frameIndex, false, layerGroups);
+      const cropped = cropGridToNonEmpty(comp);
+      setSaveAssetDraft({
+        suggestedName: `${projectName || 'Sprite'} · Frame #${frameIndex + 1}`,
+        suggestedCategory: 'personajes',
+        suggestedTags: ['#Frame', '#Pose'],
+        sourceKind: 'frame',
+        width: cropped[0]?.length || canvasWidth,
+        height: cropped.length || canvasHeight,
+        pixels: cropped,
+      });
+    },
+    [canvasWidth, canvasHeight, layerGroups, cropGridToNonEmpty, projectName]
+  );
+
+  const openSaveAnimationAsAsset = useCallback(
+    (frameIndices: number[]) => {
+      const valid = frameIndices.filter((i) => i >= 0 && i < framesRef.current.length);
+      if (valid.length === 0) return;
+      const rawFrames = valid.map((idx) => {
+        const fr = framesRef.current[idx];
+        return {
+          comp: compositeFrame(fr, canvasWidth, canvasHeight, idx, false, layerGroups),
+          durationMs: getFrameDurationMs(fr) || Math.round(1000 / Math.max(1, animationFps)),
+        };
+      });
+      let minX = canvasWidth;
+      let minY = canvasHeight;
+      let maxX = -1;
+      let maxY = -1;
+      for (const rf of rawFrames) {
+        const b = computeGridContentBounds(rf.comp);
+        if (!b.empty) {
+          if (b.minX < minX) minX = b.minX;
+          if (b.minY < minY) minY = b.minY;
+          if (b.maxX > maxX) maxX = b.maxX;
+          if (b.maxY > maxY) maxY = b.maxY;
+        }
+      }
+      if (maxX < minX || maxY < minY) {
+        minX = 0;
+        minY = 0;
+        maxX = canvasWidth - 1;
+        maxY = canvasHeight - 1;
+      }
+      const w = Math.max(1, maxX - minX + 1);
+      const h = Math.max(1, maxY - minY + 1);
+      const animFrames: AssetLibraryFrame[] = rawFrames.map((rf) => {
+        const cropped: (string | null)[][] = [];
+        for (let y = minY; y <= maxY; y++) {
+          const row: (string | null)[] = [];
+          for (let x = minX; x <= maxX; x++) {
+            row.push(rf.comp[y]?.[x] ?? null);
+          }
+          cropped.push(row);
+        }
+        return { pixels: cropped, durationMs: rf.durationMs };
+      });
+      setSaveAssetDraft({
+        suggestedName: `${projectName || 'Animación'} (${animFrames.length}f)`,
+        suggestedCategory: 'animaciones',
+        suggestedTags: ['#Animación', '#Combo'],
+        sourceKind: 'animation',
+        width: w,
+        height: h,
+        pixels: animFrames[0].pixels,
+        frames: animFrames,
+      });
+    },
+    [canvasWidth, canvasHeight, layerGroups, animationFps, projectName]
+  );
+
+  const handleConfirmSaveAssetModal = useCallback(
+    (result: {
+      name: string;
+      category: AssetCategory;
+      folder: string;
+      tags: string[];
+      description?: string;
+    }) => {
+      if (!saveAssetDraft) return;
+      const paletteSet = new Set<string>();
+      for (const row of saveAssetDraft.pixels) {
+        for (const col of row) {
+          if (col) paletteSet.add(col);
+        }
+      }
+      const createdAt = new Date().toLocaleDateString('es-ES');
+      const clonedPropViews = saveAssetDraft.propViews
+        ? {
+            front: saveAssetDraft.propViews.front.map((r) => [...r]),
+            side: saveAssetDraft.propViews.side.map((r) => [...r]),
+            threeQuarter: saveAssetDraft.propViews.threeQuarter.map((r) => [...r]),
+            ...(saveAssetDraft.propViews.back
+              ? { back: saveAssetDraft.propViews.back.map((r) => [...r]) }
+              : {}),
+            ...(saveAssetDraft.propViews.top
+              ? { top: saveAssetDraft.propViews.top.map((r) => [...r]) }
+              : {}),
+          }
+        : undefined;
+      const clonedVoxelSnapshot = saveAssetDraft.voxelModelSnapshot
+        ? {
+            ...saveAssetDraft.voxelModelSnapshot,
+            voxels: { ...saveAssetDraft.voxelModelSnapshot.voxels },
+          }
+        : undefined;
+      const newItem: AssetLibraryItem = {
+        id: `lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: result.name,
+        category: result.category,
+        origin: 'user',
+        folder: result.folder,
+        tags: result.tags,
+        favorite: false,
+        width: saveAssetDraft.width,
+        height: saveAssetDraft.height,
+        pixels: saveAssetDraft.pixels.map((r) => [...r]),
+        frames: saveAssetDraft.frames
+          ? saveAssetDraft.frames.map((fr) => ({
+              pixels: fr.pixels.map((r) => [...r]),
+              durationMs: fr.durationMs,
+            }))
+          : undefined,
+        propViews: clonedPropViews,
+        voxelModelSnapshot: clonedVoxelSnapshot,
+        assetSourceKind: saveAssetDraft.sourceKind,
+        description: result.description,
+        createdAt,
+        metadata: {
+          author: 'Usuario',
+          createdAt,
+          palette: [...paletteSet].slice(0, 12),
+          resolution: `${saveAssetDraft.width}×${saveAssetDraft.height}`,
+          sourceProject: projectName,
+        },
+      };
+      const nextAssets = [newItem, ...userLibraryItemsRef.current];
+      userLibraryItemsRef.current = nextAssets;
+      setUserLibraryItems(nextAssets);
+      pushHistorySnapshot({ userLibraryItems: nextAssets });
+      setSaveAssetDraft(null);
+      setImportNotification(`"${result.name}" guardado en la Biblioteca de Assets.`);
+      setTimeout(() => setImportNotification(null), 3000);
+    },
+    [saveAssetDraft, projectName, pushHistorySnapshot]
+  );
+
   // References Panel Handlers
   const handleAddReferencesFromFiles = useCallback(
     (files: FileList | File[], groupId: string | null = null) => {
@@ -7506,6 +8312,7 @@ export default function App() {
             };
             setReferences((prev) => [newRef, ...prev]);
             setActiveReferenceId(newRef.id);
+            markActiveDocumentDirty();
           };
           img.src = dataUrl;
         };
@@ -7514,7 +8321,7 @@ export default function App() {
       setImportNotification(`${list.length} referencia(s) importada(s) (bloqueadas por defecto).`);
       setTimeout(() => setImportNotification(null), 2500);
     },
-    []
+    [markActiveDocumentDirty]
   );
 
   const handleUpdateReference = useCallback((id: string, patch: Partial<ReferenceItem>) => {
@@ -7528,14 +8335,16 @@ export default function App() {
         return { ...r, ...patch };
       })
     );
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleBringReferenceToFront = useCallback((id: string) => {
     setReferences((prev) => {
       const maxZ = prev.reduce((m, r) => Math.max(m, r.zOrder ?? 0), 0);
       return prev.map((r) => (r.id === id ? { ...r, zOrder: maxZ + 1 } : r));
     });
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleCenterAllReferences = useCallback(() => {
     setPureRefConfig((prev) => ({ ...prev, panX: 0, panY: 0, zoom: 1 }));
@@ -7583,11 +8392,13 @@ export default function App() {
       collapsed: false,
     };
     setReferenceGroups((prev) => [...prev, newGrp]);
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleUpdateReferenceGroup = useCallback((id: string, patch: Partial<ReferenceGroup>) => {
     setReferenceGroups((prev) => prev.map((g) => (g.id === id ? { ...g, ...patch } : g)));
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleDeleteReferenceGroup = useCallback(
     (id: string) => {
@@ -7615,7 +8426,8 @@ export default function App() {
       next.splice(to, 0, moved);
       return next;
     });
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   // Hybrid Timeline (After Effects Keyframes, Markers, Retiming, Copy Full Anim) & Fighting Studio Handlers
   const handleAddMarker = useCallback((frameIndex: number, label: string, color: string) => {
@@ -7626,7 +8438,8 @@ export default function App() {
       color: color || '#fbbf24',
     };
     setTimelineMarkers((prev) => [...prev, marker]);
-  }, []);
+    markActiveDocumentDirty();
+  }, [markActiveDocumentDirty]);
 
   const handleDeleteMarker = useCallback(
     (markerId: string) => {
@@ -7693,8 +8506,9 @@ export default function App() {
       setFrames((prev) =>
         prev.map((f, idx) => (idx === frameIndex ? { ...f, ...patch } : f))
       );
+      markActiveDocumentDirty();
     },
-    []
+    [markActiveDocumentDirty]
   );
 
   const handleUpdateFrameAdvantage = useCallback(
@@ -7704,8 +8518,9 @@ export default function App() {
           idx === currentFrameIndex ? { ...f, onHitAdvantage, onBlockAdvantage } : f
         )
       );
+      markActiveDocumentDirty();
     },
-    [currentFrameIndex]
+    [currentFrameIndex, markActiveDocumentDirty]
   );
 
   const handleScaleTimelineDurations = useCallback(
@@ -7841,7 +8656,7 @@ export default function App() {
       const nextGuides: CanvasGuide[] = JSON.parse(JSON.stringify(snap.guides || []));
       guidesRef.current = nextGuides;
       setGuides(nextGuides);
-      setWorkMode(snap.workMode || 'fighter');
+      setWorkMode(normalizeProjectWorkMode(snap.workMode));
       if (snap.onionSkinConfig) {
         handleChangeOnionSkinConfig(normalizeLoadedOnionSkinConfig(snap.onionSkinConfig));
       }
@@ -7887,7 +8702,7 @@ export default function App() {
   }, [workMode, stageParallaxConfig.enabled, stageParallaxConfig.autoScroll, isPlaying, canvasWidth]);
 
   const handleOpenFxStudio = useCallback(
-    (tab: 'generator' | 'lab' | 'library' = 'generator', recipe: EditableFxRecipe | null = null) => {
+    (tab: 'generator' | 'lab' | 'library' | FxStudioWorkspaceTab = 'generator', recipe: EditableFxRecipe | null = null) => {
       setFxStudioTab(tab);
       setFxStudioInitialRecipe(recipe);
       setFxStudioModalOpen(true);
@@ -7895,33 +8710,143 @@ export default function App() {
     []
   );
 
-  const handleChangeWorkMode = useCallback(
-    (mode: ProjectWorkMode) => {
-      const def = WORK_MODES_REGISTRY[mode] || WORK_MODES_REGISTRY.fighter;
-      setWorkMode(mode);
-      // Gentle non-destructive workspace adaptation (NEVER deletes or mutates user pixels/frames)
-      if (mode === 'tileset') {
-        setShowGrid(true);
-      } else if (mode === 'stage') {
+  const applyWorkModeChange = useCallback(
+    (mode: ProjectWorkMode, panelAction: WorkModePanelSwitchDecision) => {
+      const safeMode = normalizeProjectWorkMode(mode);
+      const def = WORK_MODES_REGISTRY[safeMode] || WORK_MODES_REGISTRY.fighter;
+      setWorkMode(safeMode);
+      if (safeMode !== 'fighter') {
+        setCombatTestActive(false);
+      }
+      markActiveDocumentDirty();
+
+      if (safeMode === 'stage') {
         handleChangeGuidesConfig({
           ...guidesConfig,
           showRulers: true,
           showGuides: true,
           stageDepth: {
             ...guidesConfig.stageDepth,
-            enabled: guidesConfig.stageDepth.autoShowInStageMode ? true : guidesConfig.stageDepth.enabled,
+            enabled: guidesConfig.stageDepth.autoShowInStageMode
+              ? true
+              : guidesConfig.stageDepth.enabled,
           },
         });
-      } else if (mode === 'hud_ui') {
-        handleChangeGuidesConfig({ ...guidesConfig, showRulers: true, showGuides: true });
       }
-      if (mode !== 'fighter') {
-        handleFocusPanel('workmode');
+
+      if (panelAction === 'replace') {
+        const recIds = new Set<RightPanelId>(
+          def.recommendedPanels as RightPanelId[]
+        );
+        const primaryPanelId: RightPanelId =
+          safeMode === 'animation'
+            ? 'animation'
+            : safeMode === 'fighter'
+            ? 'combat'
+            : safeMode === 'stage'
+            ? 'stage_builder'
+            : safeMode === 'fx'
+            ? 'ai'
+            : 'workmode';
+
+        setWorkspaceLayout((prev) => {
+          const nextFloating = { ...(prev.floatingPanels || {}) };
+          Object.keys(nextFloating).forEach((fid) => {
+            if (
+              fid !== 'topbar' &&
+              fid !== 'toolbar' &&
+              fid !== 'timeline' &&
+              !recIds.has(fid as RightPanelId)
+            ) {
+              delete nextFloating[fid];
+            }
+          });
+
+          const existingIds = new Set<RightPanelId>();
+          let nextPanels = prev.rightPanels.map((p) => {
+            existingIds.add(p.id);
+            if (p.id === 'topbar' || p.id === 'toolbar' || p.id === 'timeline') {
+              return recIds.has(p.id) ? { ...p, visible: true, expanded: true } : p;
+            }
+            if (recIds.has(p.id)) {
+              const targetDock =
+                p.dock === 'left-mini' || p.dock === 'right-mini'
+                  ? 'right-main'
+                  : p.dock || 'right-main';
+              return { ...p, visible: true, expanded: true, dock: targetDock };
+            }
+            if (p.dock === 'left-mini' || p.dock === 'right-mini') {
+              return { ...p, expanded: false };
+            }
+            return { ...p, visible: false, expanded: false };
+          });
+
+          def.recommendedPanels.forEach((rawId) => {
+            const pid = rawId as RightPanelId;
+            if (existingIds.has(pid)) return;
+            const reg = PANEL_REGISTRY.find((r) => r.id === pid);
+            if (reg) {
+              nextPanels = [
+                ...nextPanels,
+                {
+                  id: reg.id,
+                  title: reg.title,
+                  visible: true,
+                  expanded: true,
+                  dock: reg.defaultDock === 'left-mini' || reg.defaultDock === 'right-mini' ? 'right-main' : reg.defaultDock,
+                },
+              ];
+            }
+          });
+
+          return {
+            ...prev,
+            sidebarPosition: prev.sidebarPosition === 'hidden' ? 'right' : prev.sidebarPosition,
+            floatingPanels: nextFloating,
+            tabGroups: (prev.tabGroups || []).map((g) =>
+              g.panelIds.includes(primaryPanelId) ? { ...g, activePanelId: primaryPanelId } : g
+            ),
+            rightPanels: nextPanels,
+            templateId: 'custom',
+          };
+        });
+        setRightSidebarOpen(true);
+        setFocusedPanelSignal({ id: primaryPanelId, nonce: Date.now() });
+      } else if (workModeVisualPrefs.autoSwitchRecommendedPanels && panelAction === 'keep') {
+        // Keep all open panels intact when user chooses "Conservar paneles abiertos"
       }
-      setImportNotification(`Modo de trabajo: ${def.label} (no destructivo · tus píxeles están intactos).`);
+
+      setImportNotification(
+        `Modo de trabajo: ${def.label} (${
+          panelAction === 'replace' ? 'paneles recomendados activos' : 'paneles actuales conservados'
+        }).`
+      );
       setTimeout(() => setImportNotification(null), 3000);
     },
-    [guidesConfig, handleChangeGuidesConfig, handleFocusPanel]
+    [
+      guidesConfig,
+      handleChangeGuidesConfig,
+      markActiveDocumentDirty,
+      workModeVisualPrefs.autoSwitchRecommendedPanels,
+    ]
+  );
+
+  const handleChangeWorkMode = useCallback(
+    (mode: ProjectWorkMode) => {
+      const safeMode = normalizeProjectWorkMode(mode);
+      if (safeMode === workMode) {
+        return;
+      }
+      const behavior = workModeVisualPrefs.panelSwitchBehavior || 'ask';
+      if (behavior === 'keep') {
+        applyWorkModeChange(safeMode, 'keep');
+      } else if (behavior === 'replace') {
+        applyWorkModeChange(safeMode, 'replace');
+      } else {
+        setPendingWorkModeSwitch(safeMode);
+      }
+    },
+    [workMode, workModeVisualPrefs.panelSwitchBehavior, applyWorkModeChange]
   );
 
   const handleSelectPerspectiveType = useCallback(
@@ -7969,7 +8894,8 @@ export default function App() {
 
   const handleCreateSuggestedModeLayers = useCallback(
     (mode: ProjectWorkMode) => {
-      const def = WORK_MODES_REGISTRY[mode];
+      const safeMode = normalizeProjectWorkMode(mode);
+      const def = WORK_MODES_REGISTRY[safeMode];
       if (!def || def.suggestedLayers.length === 0) return;
       const curFrame = framesRef.current[currentFrameIndex];
       if (!curFrame) return;
@@ -8011,347 +8937,337 @@ export default function App() {
     [canvasWidth, canvasHeight, currentFrameIndex, pushHistorySnapshot]
   );
 
-  const handleTransferDummiePoseToCharacter = useCallback(
-    (targetPoses: DummiePose[], options: DummiePoseTransferOptions) => {
-      if (!targetPoses || targetPoses.length === 0) return;
-      const curFrames = framesRef.current;
-      const activeFr = curFrames[currentFrameIndex];
-      const activeLyr = activeFr?.layers[currentLayerIndex];
-      if (!activeFr || !activeLyr) return;
+  const handleCreateLayerReferenceGroup = useCallback(() => {
+    const existing = layerGroupsRef.current.find((g) => g.isReferenceGroup);
+    if (existing) {
+      setImportNotification(`El grupo "${existing.name}" ya está activo para tus referencias.`);
+      setTimeout(() => setImportNotification(null), 2400);
+      return;
+    }
+    const newGroup: LayerGroup = {
+      id: `group-ref-${Date.now()}`,
+      name: 'Grupo Referencias',
+      color: '#38bdf8',
+      category: 'Normal',
+      parentGroupId: null,
+      frameIndices: [],
+      collapsed: false,
+      visible: true,
+      locked: false,
+      playbackMode: 'loop',
+      fps: animationFps,
+      isReferenceGroup: true,
+    };
+    const nextGroups = [newGroup, ...layerGroupsRef.current];
+    layerGroupsRef.current = nextGroups;
+    setLayerGroups(nextGroups);
+    pushHistorySnapshot({ layerGroups: nextGroups });
+    setImportNotification('Grupo Referencias creado (excluido de exportación y mezcla).');
+    setTimeout(() => setImportNotification(null), 2500);
+  }, [animationFps, pushHistorySnapshot]);
 
-      let srcGrid: (string | null)[][] = activeLyr.pixels || [];
-      if (activeLyr.tiledStoreId) {
-        const store = getTiledStore(activeLyr.tiledStoreId);
-        if (store) {
-          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
-          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
-        }
-      }
-      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
-      if (!hasPixels) {
-        setImportNotification('La capa seleccionada está vacía; dibuja o selecciona un personaje primero.');
-        setTimeout(() => setImportNotification(null), 2800);
-        return;
-      }
+  const handleUpdateLayerReferenceConfigById = useCallback(
+    (layerId: string, patch: Partial<LayerReferenceConfig>) => {
+      const prevFrames = framesRef.current;
+      const curFr = prevFrames[currentFrameIndexRef.current];
+      const sourceLayer =
+        curFr?.layers.find((l) => l.id === layerId) ||
+        prevFrames.flatMap((f) => f.layers).find((l) => l.id === layerId);
+      const targetTrackId = sourceLayer?.trackId;
 
-      const sourcePose = options.sourcePose || createPresetDummiePose('idle');
-      const stamp = Date.now();
-      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
-        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
-          const store = new TiledLayerStore(canvasWidth, canvasHeight);
-          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
-          const tiledStoreId = registerTiledStore(store);
-          return {
-            id: `layer-pose-${stamp}-${idxSuffix}`,
-            name,
-            visible: true,
-            locked: false,
-            opacity: 1,
-            fillOpacity: 1,
-            blendMode: 'normal',
-            layerType: 'raster',
-            pixels: [],
-            tiledStoreId,
-            tiledRevision: 1,
-            groupId: activeLyr.groupId || null,
-          };
-        }
+      const updated = prevFrames.map((f, fIdx) => {
+        const hasMatch = f.layers.some(
+          (l) => l.id === layerId || (targetTrackId && l.trackId === targetTrackId)
+        );
+        if (!hasMatch) return f;
         return {
-          id: `layer-pose-${stamp}-${idxSuffix}`,
-          name,
-          visible: true,
-          locked: false,
-          opacity: 1,
-          fillOpacity: 1,
-          blendMode: 'normal',
-          layerType: 'raster',
-          pixels: grid,
-          groupId: activeLyr.groupId || null,
+          ...f,
+          layers: f.layers.map((l) => {
+            const matches =
+              l.id === layerId ||
+              (Boolean(targetTrackId) && l.trackId === targetTrackId && l.layerType === 'reference');
+            if (!matches) return l;
+            const mergedCfg = createDefaultReferenceConfig({
+              ...(l.referenceConfig || {}),
+              ...patch,
+            });
+            return {
+              ...l,
+              referenceConfig: mergedCfg,
+              locked: patch.lockEdit !== undefined ? patch.lockEdit : l.locked,
+              lockPosition: patch.lockMove !== undefined ? patch.lockMove : l.lockPosition,
+            };
+          }),
         };
-      };
+      });
+      framesRef.current = updated;
+      setFrames(updated);
+    },
+    []
+  );
 
-      if (targetPoses.length === 1 || options.scope === 'current_frame') {
-        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, targetPoses[0], {
-          cleanOutlines: options.pixelCleanOutlines,
-          depthAware: options.depthAwareOcclusion,
-        });
-        const newLayer = buildLayerFromGrid(
-          transferredGrid,
-          `${options.layerNamePrefix || 'Pose Adaptada'} (${targetPoses[0].name || '2.5D'})`,
-          0
-        );
-        const insertAt = Math.min(activeFr.layers.length, currentLayerIndex + 1);
-        const updatedFrames = curFrames.map((f, fIdx) => {
-          if (fIdx !== currentFrameIndex) return f;
-          const nextLayers = [...f.layers];
-          nextLayers.splice(insertAt, 0, newLayer);
-          return { ...f, layers: nextLayers };
-        });
-        framesRef.current = updatedFrames;
-        setFrames(updatedFrames);
-        setCurrentLayerIndex(insertAt);
-        pushHistorySnapshot({ frames: updatedFrames, currentLayerIndex: insertAt });
-        setImportNotification(`Pose transferida de forma no destructiva en nueva capa "${newLayer.name}".`);
-        setTimeout(() => setImportNotification(null), 2800);
-        return;
-      }
+  const handleUpdateLayerReferenceConfigByIndex = useCallback(
+    (layerIndex: number, patch: Partial<LayerReferenceConfig>) => {
+      const curFr = framesRef.current[currentFrameIndexRef.current];
+      const target = curFr?.layers[layerIndex];
+      if (!target) return;
+      handleUpdateLayerReferenceConfigById(target.id, patch);
+    },
+    [handleUpdateLayerReferenceConfigById]
+  );
 
-      // Multi-frame non-destructive sequence transfer
-      const nextFrames = [...curFrames];
-      const baseDurMs = Math.max(40, Math.round(1000 / Math.max(1, animationFps)));
-      const baseTicks = Math.max(1, Math.round((baseDurMs / 1000) * 60));
+  const handleCreateReferenceLayerFromPayload = useCallback(
+    (payload: ReferenceLayerImportPayload) => {
+      const curFrames = framesRef.current;
+      const curFrameIdx = currentFrameIndexRef.current;
+      const activeFr = curFrames[curFrameIdx] || curFrames[0];
+      if (!activeFr) return;
 
-      targetPoses.forEach((tPose, seqIdx) => {
-        const targetFrameIdx = currentFrameIndex + seqIdx;
-        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, tPose, {
-          cleanOutlines: options.pixelCleanOutlines,
-          depthAware: options.depthAwareOcclusion,
-        });
-        const newLayer = buildLayerFromGrid(
-          transferredGrid,
-          `${options.layerNamePrefix || 'Pose Seq'} #${seqIdx + 1}`,
-          seqIdx
-        );
-
-        if (targetFrameIdx < nextFrames.length) {
-          const existingFr = nextFrames[targetFrameIdx];
-          nextFrames[targetFrameIdx] = {
-            ...existingFr,
-            layers: [...existingFr.layers, newLayer],
-          };
+      const stamp = Date.now();
+      let nextGroups = [...layerGroupsRef.current];
+      let targetGroupId: string | null = null;
+      if (payload.placeInReferenceGroup) {
+        const existingRefGrp = nextGroups.find((g) => g.isReferenceGroup);
+        if (existingRefGrp) {
+          targetGroupId = existingRefGrp.id;
         } else {
-          nextFrames.push({
-            id: `frame-pose-${stamp}-${seqIdx}`,
-            name: `Pose #${seqIdx + 1}`,
-            durationMs: baseDurMs,
-            durationTicks: baseTicks,
-            phase: 'active',
-            layers: [newLayer],
-            hitboxes: [],
-          });
-        }
-      });
-
-      framesRef.current = nextFrames;
-      setFrames(nextFrames);
-      pushHistorySnapshot({ frames: nextFrames });
-      setImportNotification(`Secuencia de ${targetPoses.length} poses transferida sin alterar el original.`);
-      setTimeout(() => setImportNotification(null), 3000);
-    },
-    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
-  );
-
-  const handleCommitMotionTransferFrames = useCallback(
-    (
-      items: { pose: DummiePose; delayMs: number; name: string }[],
-      options: MotionTransferOptions
-    ) => {
-      if (!items || items.length === 0) return;
-      const curFrames = framesRef.current;
-      const activeFr = curFrames[currentFrameIndex];
-      const layerIdx =
-        options.targetLayerIndex !== undefined
-          ? Math.max(0, Math.min((activeFr?.layers.length || 1) - 1, options.targetLayerIndex))
-          : currentLayerIndex;
-      const activeLyr = activeFr?.layers[layerIdx];
-      if (!activeFr || !activeLyr) return;
-
-      let srcGrid: (string | null)[][] = activeLyr.pixels || [];
-      if (activeLyr.tiledStoreId) {
-        const store = getTiledStore(activeLyr.tiledStoreId);
-        if (store) {
-          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
-          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
-        }
-      }
-      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
-      if (!hasPixels) {
-        setImportNotification('Selecciona una capa de personaje con píxeles antes de transferir el movimiento.');
-        setTimeout(() => setImportNotification(null), 2800);
-        return;
-      }
-
-      const sourcePose = options.sourcePose || createPresetDummiePose('idle');
-      const stamp = Date.now();
-      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
-        if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
-          const store = new TiledLayerStore(canvasWidth, canvasHeight);
-          store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
-          const tiledStoreId = registerTiledStore(store);
-          return {
-            id: `layer-mt-${stamp}-${idxSuffix}`,
-            name,
+          const newGrp: LayerGroup = {
+            id: `group-ref-${stamp}`,
+            name: 'Grupo Referencias',
+            color: '#38bdf8',
+            category: 'Normal',
+            parentGroupId: null,
+            frameIndices: [],
+            collapsed: false,
             visible: true,
             locked: false,
-            opacity: 1,
-            fillOpacity: 1,
-            blendMode: 'normal',
-            layerType: 'raster',
-            pixels: [],
-            tiledStoreId,
-            tiledRevision: 1,
-            groupId: activeLyr.groupId || null,
+            playbackMode: 'loop',
+            fps: animationFps,
+            isReferenceGroup: true,
           };
+          nextGroups = [newGrp, ...nextGroups];
+          targetGroupId = newGrp.id;
         }
-        return {
-          id: `layer-mt-${stamp}-${idxSuffix}`,
-          name,
+      }
+
+      const trackId = `ref-trk-${stamp}-${Math.random().toString(36).slice(2, 6)}`;
+      const isAnimatedRef = payload.frames.length > 1;
+      const neededFrameCount = isAnimatedRef
+        ? Math.max(curFrames.length, curFrameIdx + payload.frames.length)
+        : curFrames.length;
+
+      const nextFrames: Frame[] = [...curFrames];
+      while (nextFrames.length < neededFrameCount) {
+        const refIdx = nextFrames.length - curFrameIdx;
+        const srcItem = payload.frames[refIdx] || payload.frames[payload.frames.length - 1];
+        const durMs = Math.max(25, Math.round(srcItem?.delayMs || 1000 / Math.max(1, animationFps)));
+        const durTicks = Math.max(1, Math.round((durMs / 1000) * 60));
+        const baseDrawingLayer: Layer = {
+          id: `layer-draw-${stamp}-${nextFrames.length}`,
+          name: 'Dibujo',
           visible: true,
           locked: false,
           opacity: 1,
           fillOpacity: 1,
           blendMode: 'normal',
           layerType: 'raster',
-          pixels: grid,
-          groupId: activeLyr.groupId || null,
+          pixels: createEmptyGrid(canvasWidth, canvasHeight),
         };
-      };
-
-      const createdFrames: Frame[] = items.map((item, idx) => {
-        const transferredGrid = transferPoseToSpriteGrid(srcGrid, sourcePose, item.pose, {
-          cleanOutlines: options.pixelCleanOutlines,
-          depthAware: options.depthAwareOcclusion,
+        nextFrames.push({
+          id: `frame-ref-${stamp}-${nextFrames.length}`,
+          name: `Frame ${nextFrames.length + 1}`,
+          durationMs: durMs,
+          durationTicks: durTicks,
+          phase: 'active',
+          layers: [baseDrawingLayer],
+          hitboxes: [],
         });
-        const newLayer = buildLayerFromGrid(
-          transferredGrid,
-          `${options.layerNamePrefix || 'Motion'} #${idx + 1}`,
-          idx
-        );
-        const durMs = Math.max(30, Math.round(item.delayMs || 1000 / Math.max(1, animationFps)));
-        const durTicks = Math.max(1, Math.round((durMs / 1000) * 60));
-        return {
-          id: `frame-mt-${stamp}-${idx}`,
-          name: item.name || `Motion #${idx + 1}`,
-          durationMs: durMs,
-          durationTicks: durTicks,
-          phase: 'active',
-          layers: [newLayer],
-          hitboxes: [],
-        };
-      });
-
-      const nextFrames = [...curFrames];
-      const insertIndex = Math.min(nextFrames.length, currentFrameIndex + 1);
-      nextFrames.splice(insertIndex, 0, ...createdFrames);
-
-      framesRef.current = nextFrames;
-      setFrames(nextFrames);
-      setCurrentFrameIndex(insertIndex);
-      setCurrentLayerIndex(0);
-      pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: insertIndex, currentLayerIndex: 0 });
-      setImportNotification(
-        `Transferencia completada: ${createdFrames.length} frames nuevos añadidos sin sobrescribir el original.`
-      );
-      setTimeout(() => setImportNotification(null), 3200);
-    },
-    [animationFps, canvasWidth, canvasHeight, currentFrameIndex, currentLayerIndex, pushHistorySnapshot]
-  );
-
-  const handleCommitInbetweenFrames = useCallback(
-    (
-      framesData: {
-        pose: DummiePose;
-        durationMs: number;
-        name: string;
-        grid?: (string | null)[][];
-      }[]
-    ) => {
-      if (!framesData || framesData.length === 0) return;
-      const curFrames = framesRef.current;
-      const activeFr = curFrames[currentFrameIndex];
-      const activeLyr = activeFr?.layers[currentLayerIndex];
-
-      let srcGrid: (string | null)[][] = activeLyr?.pixels || [];
-      if (activeLyr?.tiledStoreId) {
-        const store = getTiledStore(activeLyr.tiledStoreId);
-        if (store) {
-          const rgba = store.sliceRegionToRgba(0, 0, canvasWidth, canvasHeight);
-          srcGrid = rgbaBufferToPixelGrid(rgba, canvasWidth, canvasHeight).grid;
-        }
       }
-      const hasPixels = srcGrid.some((row) => row?.some(Boolean));
-      const stamp = Date.now();
 
-      const buildLayerFromGrid = (grid: (string | null)[][], name: string, idxSuffix: number): Layer => {
+      const makeRefLayerForGrid = (
+        grid: (string | null)[][],
+        suffix: number,
+        frameName?: string
+      ): Layer => {
+        let tiledStoreId: string | undefined;
+        let finalPixels = grid;
         if (shouldUseTiledStorage(canvasWidth, canvasHeight)) {
           const store = new TiledLayerStore(canvasWidth, canvasHeight);
           store.loadFromPixelGrid(grid, canvasWidth, canvasHeight);
-          const tiledStoreId = registerTiledStore(store);
-          return {
-            id: `layer-inbw-${stamp}-${idxSuffix}`,
-            name,
-            visible: true,
-            locked: false,
-            opacity: 1,
-            fillOpacity: 1,
-            blendMode: 'normal',
-            layerType: 'raster',
-            pixels: [],
-            tiledStoreId,
-            tiledRevision: 1,
-            groupId: activeLyr?.groupId || null,
-          };
+          tiledStoreId = registerTiledStore(store);
+          finalPixels = [];
         }
         return {
-          id: `layer-inbw-${stamp}-${idxSuffix}`,
-          name,
+          id: `layer-ref-${stamp}-${suffix}`,
+          trackId,
+          name: payload.layerName || 'Referencia',
           visible: true,
-          locked: false,
-          opacity: 1,
+          locked: payload.config.lockEdit !== false,
+          lockPosition: Boolean(payload.config.lockMove),
+          opacity: Math.max(0.05, Math.min(1, payload.initialOpacity ?? 0.75)),
           fillOpacity: 1,
           blendMode: 'normal',
-          layerType: 'raster',
-          pixels: grid,
-          groupId: activeLyr?.groupId || null,
+          layerType: 'reference',
+          groupId: targetGroupId,
+          pixels: finalPixels,
+          tiledStoreId,
+          tiledRevision: tiledStoreId ? 1 : undefined,
+          referenceConfig: createDefaultReferenceConfig({
+            ...payload.config,
+            sourceName: frameName || payload.config.sourceName,
+          }),
         };
       };
 
-      const createdFrames: Frame[] = framesData.map((fr, idx) => {
-        const grid =
-          fr.grid ||
-          (hasPixels
-            ? transferPoseToSpriteGrid(srcGrid, inbetweenPoseA, fr.pose, {
-                cleanOutlines: true,
-                depthAware: true,
-              })
-            : createEmptyGrid(canvasWidth, canvasHeight));
-        const newLayer = buildLayerFromGrid(grid, fr.name || `Inbetween #${idx + 1}`, idx);
-        const durMs = Math.max(25, Math.round(fr.durationMs || 1000 / Math.max(1, animationFps)));
-        const durTicks = Math.max(1, Math.round((durMs / 1000) * 60));
-        return {
-          id: `frame-inbw-${stamp}-${idx}`,
-          name: fr.name || `Inbw #${idx + 1}`,
-          durationMs: durMs,
-          durationTicks: durTicks,
-          phase: 'active',
-          layers: [newLayer],
-          hitboxes: [],
+      let insertedRefLayerIndexInActiveFrame = 0;
+
+      for (let fIdx = 0; fIdx < nextFrames.length; fIdx++) {
+        const fr = nextFrames[fIdx];
+        let matchedItem: ReferenceLayerImportPayload['frames'][number] | null = null;
+        if (!isAnimatedRef) {
+          if (fIdx === curFrameIdx) matchedItem = payload.frames[0];
+        } else if (fIdx >= curFrameIdx && fIdx < curFrameIdx + payload.frames.length) {
+          matchedItem = payload.frames[fIdx - curFrameIdx];
+        }
+        if (!matchedItem) continue;
+
+        const refLayer = makeRefLayerForGrid(matchedItem.grid, fIdx, matchedItem.name);
+        const existingLayers = [...fr.layers];
+        let insertPos = 0;
+        while (
+          insertPos < existingLayers.length &&
+          existingLayers[insertPos]?.layerType === 'reference'
+        ) {
+          insertPos += 1;
+        }
+        existingLayers.splice(insertPos, 0, refLayer);
+
+        // Guarantee at least one drawing layer above the reference when requested
+        if (payload.ensureWorkingLayerAbove) {
+          const hasDrawingAbove = existingLayers
+            .slice(insertPos + 1)
+            .some((l) => l.layerType !== 'reference');
+          if (!hasDrawingAbove) {
+            existingLayers.push({
+              id: `layer-work-${stamp}-${fIdx}`,
+              name: 'Dibujo',
+              visible: true,
+              locked: false,
+              opacity: 1,
+              fillOpacity: 1,
+              blendMode: 'normal',
+              layerType: 'raster',
+              pixels: createEmptyGrid(canvasWidth, canvasHeight),
+            });
+          }
+        }
+
+        if (fIdx === curFrameIdx) {
+          insertedRefLayerIndexInActiveFrame = insertPos;
+        }
+
+        const shouldAdoptDelay = isAnimatedRef && fIdx >= curFrames.length;
+        const durMs = Math.max(25, Math.round(matchedItem.delayMs || fr.durationMs || 100));
+        nextFrames[fIdx] = {
+          ...fr,
+          durationMs: shouldAdoptDelay ? durMs : fr.durationMs,
+          durationTicks: shouldAdoptDelay ? Math.max(1, Math.round((durMs / 1000) * 60)) : fr.durationTicks,
+          layers: existingLayers,
         };
-      });
+      }
 
-      const nextFrames = [...curFrames];
-      const insertIndex = Math.min(nextFrames.length, currentFrameIndex + 1);
-      nextFrames.splice(insertIndex, 0, ...createdFrames);
+      const activeFrameAfter = nextFrames[curFrameIdx];
+      let nextSelectedLayerIdx = insertedRefLayerIndexInActiveFrame;
+      if (payload.ensureWorkingLayerAbove) {
+        const firstWorkAbove = activeFrameAfter.layers.findIndex(
+          (l, idx) => idx > insertedRefLayerIndexInActiveFrame && l.layerType !== 'reference'
+        );
+        if (firstWorkAbove >= 0) nextSelectedLayerIdx = firstWorkAbove;
+      }
 
+      const nextTrackKey = computeFrameLayerTrackKeys(activeFrameAfter.layers)[nextSelectedLayerIdx] || null;
+
+      layerGroupsRef.current = nextGroups;
       framesRef.current = nextFrames;
+      currentLayerIndexRef.current = nextSelectedLayerIdx;
+      activeTrackKeyRef.current = nextTrackKey;
+      setLayerGroups(nextGroups);
       setFrames(nextFrames);
-      setCurrentFrameIndex(insertIndex);
-      setCurrentLayerIndex(0);
-      pushHistorySnapshot({ frames: nextFrames, currentFrameIndex: insertIndex, currentLayerIndex: 0 });
+      setCurrentLayerIndex(nextSelectedLayerIdx);
+      setSelectedLayerIndices([nextSelectedLayerIdx]);
+      if (nextTrackKey) setActiveTrackKey(nextTrackKey);
+      setEditingMask(false);
+      pushHistorySnapshot({
+        frames: nextFrames,
+        layerGroups: nextGroups,
+        currentLayerIndex: nextSelectedLayerIdx,
+      });
+    },
+    [animationFps, canvasWidth, canvasHeight, pushHistorySnapshot]
+  );
+
+  const handleSendRefSessionToReferenceLayer = useCallback(
+    (session: ImportedReferenceSession) => {
+      if (!session || session.frames.length === 0) return;
+      const converted = sessionToReferenceFrames(session, canvasWidth, canvasHeight, 'contain');
+      if (converted.length === 0) return;
+      handleCreateReferenceLayerFromPayload({
+        layerName: `Ref · ${session.sourceName.replace(/\.[^.]+$/, '').slice(0, 22)}`,
+        frames: converted,
+        config: createDefaultReferenceConfig({
+          sourceName: session.sourceName,
+          sourceKind:
+            session.mode === 'gif'
+              ? 'gif'
+              : session.mode === 'spritesheet'
+              ? 'spritesheet'
+              : session.mode === 'png_sequence'
+              ? 'sequence'
+              : 'png',
+          ghostMode: true,
+          ghostOpacity: 0.48,
+          lockEdit: true,
+        }),
+        initialOpacity: 0.78,
+        placeInReferenceGroup: true,
+        ensureWorkingLayerAbove: true,
+      });
       setImportNotification(
-        `${createdFrames.length} frames Inbetween editables insertados en la línea de tiempo.`
+        converted.length > 1
+          ? `Referencia animada enviada a Timeline (${converted.length} frames sincronizados debajo del dibujo).`
+          : 'Referencia enviada como Capa de Referencia debajo de tu capa de dibujo.'
       );
       setTimeout(() => setImportNotification(null), 3000);
     },
-    [
-      animationFps,
-      canvasWidth,
-      canvasHeight,
-      currentFrameIndex,
-      currentLayerIndex,
-      inbetweenPoseA,
-      pushHistorySnapshot,
-    ]
+    [canvasWidth, canvasHeight, handleCreateReferenceLayerFromPayload]
+  );
+
+  const handleSendStageReferenceLayer = useCallback(
+    (name: string, grid: (string | null)[][], roleLabel?: string) => {
+      handleCreateReferenceLayerFromPayload({
+        layerName: name,
+        frames: [
+          {
+            name,
+            grid,
+            delayMs: Math.round(1000 / Math.max(1, animationFps)),
+          },
+        ],
+        config: createDefaultReferenceConfig({
+          sourceName: roleLabel || name,
+          sourceKind: 'png',
+          ghostMode: true,
+          ghostOpacity: 0.55,
+          lockEdit: true,
+        }),
+        initialOpacity: 0.85,
+        placeInReferenceGroup: true,
+        ensureWorkingLayerAbove: true,
+      });
+      setImportNotification(`"${name}" creada como Capa de Referencia bloqueada.`);
+      setTimeout(() => setImportNotification(null), 2600);
+    },
+    [animationFps, handleCreateReferenceLayerFromPayload]
   );
 
   const handleCommitReferenceAnalysisLayers = useCallback(
@@ -8681,16 +9597,18 @@ export default function App() {
     (mode: ProjectWorkMode) => {
       const generated = generateModeGuides(mode, canvasWidth, canvasHeight);
       if (generated.length === 0) return;
-      const nextGuides = [...guidesRef.current, ...generated];
+      const preserved = guidesRef.current.filter((g) => !isAutoProfileOrPresetGuide(g));
+      const nextGuides = [...preserved, ...generated];
       guidesRef.current = nextGuides;
       setGuides(nextGuides);
       handleChangeGuidesConfig({ ...guidesConfig, showGuides: true, showRulers: true });
       pushHistorySnapshot({ guides: nextGuides });
-      const def = WORK_MODES_REGISTRY[mode];
+      const safeMode = normalizeProjectWorkMode(mode);
+      const def = WORK_MODES_REGISTRY[safeMode];
       setImportNotification(`Aplicadas ${generated.length} guías de composición (${def.shortLabel}).`);
       setTimeout(() => setImportNotification(null), 2600);
     },
-    [canvasWidth, canvasHeight, guidesConfig, handleChangeGuidesConfig, pushHistorySnapshot]
+    [canvasWidth, canvasHeight, guidesConfig, handleChangeGuidesConfig, isAutoProfileOrPresetGuide, pushHistorySnapshot]
   );
 
   const handleInsertModeTemplate = useCallback(
@@ -8818,6 +9736,61 @@ export default function App() {
     [canvasWidth, canvasHeight, currentFrameIndex, pushHistorySnapshot, handleSelectTool]
   );
 
+  const showProfileGuides = useMemo(() => {
+    if (!guidesConfig.showGuides) return false;
+    const fgGuides = guides.filter((g) => g.id.startsWith('fg-guide-'));
+    if (fgGuides.length === 0) return false;
+    return fgGuides.some((g) => g.visible !== false);
+  }, [guidesConfig.showGuides, guides]);
+
+  const handleToggleProfileGuides = useCallback(
+    (show: boolean) => {
+      if (show) {
+        const expectedSuffix = `-${activeFightingProfile}`;
+        const existingMatching = guidesRef.current.filter(
+          (g) => g.id.startsWith('fg-guide-') && g.id.endsWith(expectedSuffix)
+        );
+        let nextGuides: CanvasGuide[];
+        if (existingMatching.length > 0) {
+          nextGuides = guidesRef.current.map((g) =>
+            g.id.startsWith('fg-guide-') ? { ...g, visible: true } : g
+          );
+        } else {
+          const generated = buildFightingProfileGuides(
+            activeFightingProfile,
+            canvasWidth,
+            canvasHeight
+          ).map((g) => ({ ...g, visible: true }));
+          const nonProfileGuides = guidesRef.current.filter((g) => !g.id.startsWith('fg-guide-'));
+          nextGuides = [...nonProfileGuides, ...generated];
+        }
+        guidesRef.current = nextGuides;
+        setGuides(nextGuides);
+        handleChangeGuidesConfig({
+          ...guidesConfig,
+          showGuides: true,
+          showRulers: true,
+        });
+        markActiveDocumentDirty();
+      } else {
+        const nextGuides = guidesRef.current.map((g) =>
+          g.id.startsWith('fg-guide-') ? { ...g, visible: false } : g
+        );
+        guidesRef.current = nextGuides;
+        setGuides(nextGuides);
+        markActiveDocumentDirty();
+      }
+    },
+    [
+      activeFightingProfile,
+      canvasWidth,
+      canvasHeight,
+      guidesConfig,
+      handleChangeGuidesConfig,
+      markActiveDocumentDirty,
+    ]
+  );
+
   const handleApplyFightingProfile = useCallback(
     (profileId: FightingGameProfileId) => {
       setActiveFightingProfile(profileId);
@@ -8832,8 +9805,10 @@ export default function App() {
       setPixelPerfect(spec.fighterLayout.pixelPerfect);
       setBrushSettings((prev) => ({ ...prev, pixelPerfect: spec.fighterLayout.pixelPerfect }));
 
-      const nextGuides = buildFightingProfileGuides(profileId, canvasWidth, canvasHeight);
-      const filteredOld = guidesRef.current.filter((g) => !g.id.startsWith('fg-guide-'));
+      const nextGuides = buildFightingProfileGuides(profileId, canvasWidth, canvasHeight).map(
+        (g) => ({ ...g, visible: true })
+      );
+      const filteredOld = guidesRef.current.filter((g) => !isAutoProfileOrPresetGuide(g));
       const mergedGuides = [...filteredOld, ...nextGuides];
       guidesRef.current = mergedGuides;
       setGuides(mergedGuides);
@@ -8859,7 +9834,7 @@ export default function App() {
       setImportNotification(`Perfil aplicado: ${spec.name} (${spec.fighterLayout.recommendedFps} FPS · ${nextGuides.length} guías).`);
       setTimeout(() => setImportNotification(null), 2800);
     },
-    [canvasWidth, canvasHeight, workMode, guidesConfig, handleChangeGuidesConfig, pushHistorySnapshot]
+    [canvasWidth, canvasHeight, workMode, guidesConfig, handleChangeGuidesConfig, isAutoProfileOrPresetGuide, pushHistorySnapshot]
   );
 
   const handleCaptureTileFromCanvas = useCallback(
@@ -9039,7 +10014,8 @@ export default function App() {
   );
 
   const isCurrentDocumentBlank = useCallback((): boolean => {
-    if (openDocuments.length > 1) return false;
+    if (openDocumentsRef.current.length === 0) return false;
+    if (openDocumentsRef.current.length > 1) return false;
     const curFrames = framesRef.current;
     if (curFrames.length > 1) return false;
     const f0 = curFrames[0];
@@ -9053,7 +10029,7 @@ export default function App() {
       }
     }
     return true;
-  }, [openDocuments.length]);
+  }, []);
 
   const hydrateOpenedDocumentSnapshot = useCallback(
     (
@@ -9087,37 +10063,51 @@ export default function App() {
         filePath: tabMeta?.filePath,
       };
 
-      const shouldCreateNewTab = !isCurrentDocumentBlank();
+      const hasExistingDocs = openDocumentsRef.current.length > 0;
+      const shouldCreateNewTab = !hasExistingDocs || !isCurrentDocumentBlank();
       if (shouldCreateNewTab) {
-        const currentSnap = buildCurrentDocumentSnapshot();
         const newDocId = `doc-${Date.now()}`;
-        setOpenDocuments((prev) => [
-          ...prev.map((d) =>
-            d.id === activeDocumentId
-              ? {
-                  ...d,
-                  name: currentSnap.name,
-                  width: currentSnap.width,
-                  height: currentSnap.height,
-                  snapshot: currentSnap,
-                }
-              : d
-          ),
-          {
-            id: newDocId,
-            name: safeSnapshot.name,
-            width: safeSnapshot.width,
-            height: safeSnapshot.height,
-            snapshot: null,
-            ...resolvedMeta,
-          },
-        ]);
+        if (hasExistingDocs) {
+          const currentSnap = buildCurrentDocumentSnapshot();
+          setOpenDocuments((prev) => [
+            ...prev.map((d) =>
+              d.id === activeDocumentIdRef.current
+                ? {
+                    ...d,
+                    name: currentSnap.name,
+                    width: currentSnap.width,
+                    height: currentSnap.height,
+                    snapshot: currentSnap,
+                  }
+                : d
+            ),
+            {
+              id: newDocId,
+              name: safeSnapshot.name,
+              width: safeSnapshot.width,
+              height: safeSnapshot.height,
+              snapshot: null,
+              ...resolvedMeta,
+            },
+          ]);
+        } else {
+          setOpenDocuments([
+            {
+              id: newDocId,
+              name: safeSnapshot.name,
+              width: safeSnapshot.width,
+              height: safeSnapshot.height,
+              snapshot: null,
+              ...resolvedMeta,
+            },
+          ]);
+        }
         activeDocumentIdRef.current = newDocId;
         setActiveDocumentId(newDocId);
       } else {
         setOpenDocuments((prev) =>
           prev.map((d) =>
-            d.id === activeDocumentId
+            d.id === activeDocumentIdRef.current
               ? {
                   ...d,
                   name: safeSnapshot.name,
@@ -9132,9 +10122,10 @@ export default function App() {
       }
 
       applyDocumentSnapshot(safeSnapshot);
-      return shouldCreateNewTab;
+      setHomeScreenOpen(false);
+      return hasExistingDocs && shouldCreateNewTab;
     },
-    [activeDocumentId, applyDocumentSnapshot, buildCurrentDocumentSnapshot, isCurrentDocumentBlank]
+    [applyDocumentSnapshot, buildCurrentDocumentSnapshot, isCurrentDocumentBlank]
   );
 
   const hydrateImportResultAsDocument = useCallback(
@@ -9188,7 +10179,7 @@ export default function App() {
         if (Array.isArray(ps.referenceGroups)) nextRefGroups = ps.referenceGroups;
         if (Array.isArray(ps.timelineMarkers)) nextMarkers = ps.timelineMarkers;
         if (Array.isArray(ps.guides)) nextGuides = ps.guides;
-        if (ps.workMode) nextWorkMode = ps.workMode;
+        if (ps.workMode) nextWorkMode = normalizeProjectWorkMode(ps.workMode);
         if (ps.onionSkinConfig || typeof ps.onionSkinEnabled === 'boolean') {
           nextOnionSkinConfig = normalizeLoadedOnionSkinConfig(ps.onionSkinConfig, {
             enabled: ps.onionSkinEnabled,
@@ -9685,14 +10676,15 @@ export default function App() {
 
   const handleSwitchDocumentTab = useCallback(
     (targetDocId: string) => {
-      if (targetDocId === activeDocumentId) return;
-      const targetDoc = openDocuments.find((d) => d.id === targetDocId);
+      const currentActiveId = activeDocumentIdRef.current;
+      if (targetDocId === currentActiveId) return;
+      const targetDoc = openDocumentsRef.current.find((d) => d.id === targetDocId);
       if (!targetDoc || !targetDoc.snapshot) return;
       const currentSnap = buildCurrentDocumentSnapshot();
       const snapToLoad = targetDoc.snapshot;
       setOpenDocuments((prev) =>
         prev.map((d) => {
-          if (d.id === activeDocumentId) {
+          if (d.id === currentActiveId) {
             return { ...d, name: currentSnap.name, width: currentSnap.width, height: currentSnap.height, snapshot: currentSnap };
           }
           if (d.id === targetDocId) {
@@ -9701,56 +10693,12 @@ export default function App() {
           return d;
         })
       );
+      setCombatTestActive(false);
+      activeDocumentIdRef.current = targetDocId;
       setActiveDocumentId(targetDocId);
       applyDocumentSnapshot(snapToLoad);
     },
-    [activeDocumentId, openDocuments, buildCurrentDocumentSnapshot, applyDocumentSnapshot]
-  );
-
-  const createFreshBlankDocumentSnapshot = useCallback(
-    (name: string = 'Nuevo Proyecto', w: number = 64, h: number = 64): OpenDocumentSnapshot => ({
-      name,
-      width: w,
-      height: h,
-      frames: [
-        {
-          id: `frame-blank-${Date.now()}`,
-          name: 'Frame 1',
-          durationTicks: 4,
-          durationMs: 83,
-          phase: 'neutral',
-          layers: [
-            {
-              id: `layer-blank-${Date.now()}`,
-              name: 'Capa 1',
-              visible: true,
-              locked: false,
-              opacity: 1,
-              fillOpacity: 1,
-              blendMode: 'normal',
-              pixels: createEmptyGrid(w, h),
-            },
-          ],
-          hitboxes: [],
-        },
-      ],
-      currentFrameIndex: 0,
-      currentLayerIndex: 0,
-      layerGroups: [],
-      globalPivot: { x: Math.floor(w / 2), y: Math.floor(h * 0.8) },
-      actionTags: [],
-      playbackMode: 'loop',
-      fps: 12,
-      references: [],
-      referenceGroups: [],
-      timelineMarkers: [],
-      cameraShake: { ...cameraShake },
-      cameraKeyframes: [],
-      activePaletteColors: [...activePaletteColors],
-      guides: [],
-      workMode: 'fighter',
-    }),
-    [cameraShake, activePaletteColors]
+    [buildCurrentDocumentSnapshot, applyDocumentSnapshot]
   );
 
   const forceCloseDocumentTab = useCallback(
@@ -9760,35 +10708,26 @@ export default function App() {
       if (idx < 0) return;
 
       if (docs.length <= 1) {
-        // Closing the final open tab resets workspace cleanly to a fresh blank document tab
-        const blankSnap = createFreshBlankDocumentSnapshot('Proyecto 1', 64, 64);
-        const freshId = `doc-blank-${Date.now()}`;
-        setOpenDocuments([
-          {
-            id: freshId,
-            name: blankSnap.name,
-            width: blankSnap.width,
-            height: blankSnap.height,
-            snapshot: null,
-            isDirty: false,
-            isNewUnsaved: true,
-            hasSavedLocation: false,
-          },
-        ]);
-        activeDocumentIdRef.current = freshId;
-        setActiveDocumentId(freshId);
-        applyDocumentSnapshot(blankSnap);
+        // Closing the final open tab returns cleanly to Main Menu without creating an empty project
+        setCombatTestActive(false);
+        setIsPlaying(false);
+        setOpenDocuments([]);
+        activeDocumentIdRef.current = '';
+        setActiveDocumentId('');
+        setHomeScreenSection('inicio');
+        setHomeScreenOpen(true);
         return;
       }
 
       const remaining = docs.filter((d) => d.id !== docId);
       if (docId === activeDocumentIdRef.current) {
+        setCombatTestActive(false);
         const nextActive = remaining[Math.max(0, idx - 1)] || remaining[0];
+        activeDocumentIdRef.current = nextActive.id;
+        setActiveDocumentId(nextActive.id);
         if (nextActive?.snapshot) {
           applyDocumentSnapshot(nextActive.snapshot);
         }
-        activeDocumentIdRef.current = nextActive.id;
-        setActiveDocumentId(nextActive.id);
         setOpenDocuments(
           remaining.map((d) => (d.id === nextActive.id ? { ...d, snapshot: null } : d))
         );
@@ -9796,7 +10735,7 @@ export default function App() {
         setOpenDocuments(remaining);
       }
     },
-    [applyDocumentSnapshot, createFreshBlankDocumentSnapshot]
+    [applyDocumentSnapshot]
   );
 
   const handleRequestCloseDocumentTab = useCallback(
@@ -9880,7 +10819,7 @@ export default function App() {
         referenceGroups: isLive ? referenceGroupsRef.current : snap!.referenceGroups || [],
         timelineMarkers: isLive ? timelineMarkersRef.current : snap!.timelineMarkers || [],
         guides: isLive ? guidesRef.current : snap!.guides || [],
-        workMode: isLive ? workMode : snap!.workMode || 'fighter',
+        workMode: normalizeProjectWorkMode(isLive ? workMode : snap!.workMode),
       };
     },
     [
@@ -10004,28 +10943,17 @@ export default function App() {
         return;
       }
 
-      const blankSnap = createFreshBlankDocumentSnapshot('Proyecto 1', 64, 64);
-      const freshId = `doc-blank-${Date.now()}`;
-      setOpenDocuments([
-        {
-          id: freshId,
-          name: blankSnap.name,
-          width: blankSnap.width,
-          height: blankSnap.height,
-          snapshot: null,
-          isDirty: false,
-          isNewUnsaved: true,
-          hasSavedLocation: false,
-        },
-      ]);
-      activeDocumentIdRef.current = freshId;
-      setActiveDocumentId(freshId);
-      applyDocumentSnapshot(blankSnap);
+      setCombatTestActive(false);
+      setIsPlaying(false);
+      setOpenDocuments([]);
+      activeDocumentIdRef.current = '';
+      setActiveDocumentId('');
+      setHomeScreenSection('inicio');
       setHomeScreenOpen(true);
-      setImportNotification('Todos los documentos cerrados de forma segura.');
+      setImportNotification('Todos los documentos cerrados. Has vuelto al Menú Principal.');
       setTimeout(() => setImportNotification(null), 2800);
     },
-    [isAppClosingFromDesktop, applyDocumentSnapshot, createFreshBlankDocumentSnapshot]
+    [isAppClosingFromDesktop]
   );
 
   const handleRequestCloseAllDocuments = useCallback(
@@ -10403,7 +11331,7 @@ export default function App() {
         const newAsset: AssetLibraryItem = {
           id: `asset-clip-${now}`,
           name: `${labelBase} ${payload.width}×${payload.height}`,
-          category: 'character',
+          category: 'personajes',
           origin: 'user',
           width: canvasWidth,
           height: canvasHeight,
@@ -10925,7 +11853,7 @@ export default function App() {
             createdAssets.push({
               id: `asset-imp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               name: file.name.replace(/\.[^.]+$/, ''),
-              category: 'character',
+              category: 'personajes',
               origin: 'user',
               width: canvasWidth,
               height: canvasHeight,
@@ -10997,19 +11925,25 @@ export default function App() {
             setTimeout(() => setImportNotification(null), 3200);
             return;
           }
-          const json = JSON.parse(text);
-          if (Array.isArray(json.bindings) || Array.isArray(json.shortcutBindings)) {
+          let json: Record<string, unknown> | null = null;
+          try {
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') {
+              json = parsed as Record<string, unknown>;
+            }
+          } catch {
+            throw new Error('Archivo de configuración JSON corrupto o inválido.');
+          }
+          if (json && (Array.isArray(json.bindings) || Array.isArray(json.shortcutBindings))) {
             const list = (json.bindings || json.shortcutBindings) as ShortcutBinding[];
             setShortcutBindings(list);
             setShortcutProfileId('custom');
             setImportNotification(`Atajos importados desde "${file.name}" (${list.length} comandos).`);
-            setTimeout(() => setImportNotification(null), 3200);
             return;
           }
-          if (Array.isArray(json.macros)) {
-            setRecordedMacros(json.macros);
+          if (json && Array.isArray(json.macros)) {
+            setRecordedMacros(json.macros as RecordedMacro[]);
             setImportNotification(`Macros importados desde "${file.name}".`);
-            setTimeout(() => setImportNotification(null), 3200);
             return;
           }
           throw new Error('Archivo de configuración no reconocido (.pcslayout o JSON de atajos).');
@@ -11100,6 +12034,10 @@ export default function App() {
   );
 
   const handleTriggerImport = useCallback((mode: ImportMenuMode) => {
+    if (mode === 'reference') {
+      setReferenceImportModalOpen(true);
+      return;
+    }
     setPendingImportMode(mode);
     window.setTimeout(() => {
       importFileInputRef.current?.click();
@@ -11245,9 +12183,6 @@ export default function App() {
             break;
           case 'cmd.workspace_modal':
             openLayoutModal('layout');
-            break;
-          case 'cmd.open_dummie_panel':
-            handleFocusPanel('dummie');
             break;
           case 'cmd.toggle_ui_edit_mode':
           case 'cmd.toggle_total_freedom':
@@ -11600,9 +12535,24 @@ export default function App() {
     [appendStudioLog, executeCommandById, handleResetDefaultLayout, handleSmartSave]
   );
 
+  useEffect(() => {
+    if (isFightingTestLocked) {
+      setAltKeyHeld(false);
+    }
+  }, [isFightingTestLocked]);
+
   // Dynamic Keyboard Shortcuts Dispatcher + Command Palette (F1) + Hold-Alt Cheat Sheet
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Exclusive Fighting Test Mode: disable ALL tool/panel/layer/transform/menu/global shortcuts
+      if (isFightingTestLocked) {
+        if (e.key === 'Escape' && combatTestActive) {
+          e.preventDefault();
+          e.stopPropagation();
+          setCombatTestActive(false);
+        }
+        return;
+      }
       if (e.key === 'Alt' && !e.repeat) {
         setAltKeyHeld(true);
       }
@@ -11625,8 +12575,18 @@ export default function App() {
         }
         return;
       }
-      if (combatTestActive) return;
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement).tagName)) {
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      if (targetEl?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetEl?.tagName || '')) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[data-studio-top-layer="modal"], [data-studio-top-layer="command"], [data-studio-top-layer="critical"]'
+        ) !== null
+      ) {
+        return;
+      }
+      if (openDocumentsRef.current.length === 0) {
         return;
       }
 
@@ -11655,22 +12615,16 @@ export default function App() {
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'r') {
         e.preventDefault();
-        setGuidesConfig((prev) => {
-          const nextShow = !prev.showRulers;
-          setImportNotification(nextShow ? 'Reglas activadas (Ctrl+R)' : 'Reglas ocultadas (Ctrl+R)');
-          setTimeout(() => setImportNotification(null), 2000);
-          return { ...prev, showRulers: nextShow };
-        });
+        const nextShow = !guidesConfigRef.current.showRulers;
+        setGuidesConfig((prev) => ({ ...prev, showRulers: !prev.showRulers }));
+        setImportNotification(nextShow ? 'Reglas activadas (Ctrl+R)' : 'Reglas ocultadas (Ctrl+R)');
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === ';' || e.code === 'Semicolon')) {
         e.preventDefault();
-        setGuidesConfig((prev) => {
-          const nextShow = !prev.showGuides;
-          setImportNotification(nextShow ? 'Guías visibles (Ctrl+;)' : 'Guías ocultadas (Ctrl+;)');
-          setTimeout(() => setImportNotification(null), 2000);
-          return { ...prev, showGuides: nextShow };
-        });
+        const nextShow = !guidesConfigRef.current.showGuides;
+        setGuidesConfig((prev) => ({ ...prev, showGuides: !prev.showGuides }));
+        setImportNotification(nextShow ? 'Guías visibles (Ctrl+;)' : 'Guías ocultadas (Ctrl+;)');
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
@@ -11757,6 +12711,7 @@ export default function App() {
       window.removeEventListener('blur', handleBlur);
     };
   }, [
+    isFightingTestLocked,
     combatTestActive,
     whatIsThisActive,
     spotlightTarget,
@@ -11998,11 +12953,19 @@ export default function App() {
     },
     {
       id: 'prefs.mini_preview_open',
-      title: 'Preferencias → Interfaz → Mini Preview',
+      title: 'Interfaz → Mini Preview',
       subtitle: 'Recordar último estado, Iniciar contraída, No abrir automáticamente, Solo bajo demanda',
       category: 'Interfaz',
-      keywords: 'preferencias mini preview reproductor flotante contraida tamaño automatico',
+      keywords: 'preferencias interfaz mini preview reproductor flotante contraida tamaño automatico',
       onExecute: () => openLayoutModal('minipreview'),
+    },
+    {
+      id: 'prefs.work_modes_open',
+      title: 'Interfaz → Modos de Proyecto',
+      subtitle: 'Colores por modo, presets de comportamiento y personalización visual de Fighter/Stage/Animation/FX',
+      category: 'Interfaz',
+      keywords: 'preferencias interfaz modos proyecto colores fighter stage animation fx personalizado tema',
+      onExecute: () => openLayoutModal('workmodes'),
     },
     {
       id: 'ref.pureref_toggle',
@@ -12568,6 +13531,7 @@ export default function App() {
       uiEditMode={Boolean(workspaceLayout.uiEditMode)}
       onToggleUiEditMode={() => executeCommandById('cmd.toggle_ui_edit_mode', false)}
       onOpenVisualHelp={handleOpenVisualHelpTopic}
+      fightingTestLocked={isFightingTestLocked}
     />
   );
 
@@ -12714,6 +13678,9 @@ export default function App() {
       onUiContextFocus={() => setLastActiveUiContext('timeline')}
       onOpenCameraShakeControls={() => handleFocusPanel('animation')}
       cameraKeyframes={cameraKeyframes}
+      onSaveFrameAsAsset={openSaveFrameAsAsset}
+      onSaveAnimationAsAsset={openSaveAnimationAsAsset}
+      fightingTestLocked={isFightingTestLocked}
     />
   );
 
@@ -12752,6 +13719,9 @@ export default function App() {
         setExportModalTab('gif');
         setExportModalOpen(true);
       }}
+      workMode={workMode}
+      workModeVisualPrefs={workModeVisualPrefs}
+      onOpenWorkModePanel={() => handleFocusPanel('workmode')}
     />
   );
 
@@ -12876,8 +13846,10 @@ export default function App() {
         canUndo={canUndo}
         canRedo={canRedo}
         onClearFrame={handleClearFrame}
-        onAddLayer={handleAddLayer}
+        onAddLayer={() => handleAddLayer('raster')}
+        onAddReferenceLayer={() => setReferenceImportModalOpen(true)}
         onAddGroup={() => handleCreateLayerGroup(`Carpeta ${layerGroups.length + 1}`, '#3b82f6')}
+        onAddReferenceGroup={handleCreateLayerReferenceGroup}
         onDuplicateActiveLayer={() =>
           handleMassDuplicateLayers(
             selectedLayerIndices.length > 0 ? selectedLayerIndices : [currentLayerIndex]
@@ -13002,7 +13974,7 @@ export default function App() {
           setGuidesModalTab(tab);
           setGuidesModalOpen(true);
         }}
-        onApplyGuidePreset={(preset) => handleApplyGuidePreset(preset, false)}
+        onApplyGuidePreset={(preset) => handleApplyGuidePreset(preset, true)}
         onClearAllGuides={handleClearAllGuides}
         onChangeGuidesConfig={handleChangeGuidesConfig}
         onSelectPerspectiveType={handleSelectPerspectiveType}
@@ -13140,6 +14112,10 @@ export default function App() {
         onResetCanvasEdit={handleResetCanvasEdit}
         onCancelCanvasEdit={handleCancelCanvasEdit}
         onFitCanvasEditToContent={handleFitCanvasEditToContent}
+        animationSafetyMarginPct={animationSafetyMarginPct}
+        onChangeAnimationSafetyMarginPct={setAnimationSafetyMarginPct}
+        autoExpandCanvasOnOverflow={autoExpandCanvasOnOverflow}
+        onToggleAutoExpandCanvasOnOverflow={setAutoExpandCanvasOnOverflow}
         tileToolConfig={tileToolConfig}
         onChangeTileToolConfig={setTileToolConfig}
         tilesets={tilesets}
@@ -13265,6 +14241,7 @@ export default function App() {
               };
             })
           );
+          markActiveDocumentDirty();
         }}
         layerGroups={layerGroups}
         onCreateLayerGroup={handleCreateLayerGroup}
@@ -13308,9 +14285,15 @@ export default function App() {
         onUpdateFrameAdvantage={handleUpdateFrameAdvantage}
         combatTestActive={combatTestActive}
         onToggleCombatTest={() => setCombatTestActive((v) => !v)}
+        combatControls={combatControls}
+        onChangeCombatControls={setCombatControls}
+        combatMovement={combatMovement}
+        onChangeCombatMovement={setCombatMovement}
+        onFightingTestInputLockChange={setFightingPanelTestLocked}
         currentFrame={currentFrame}
         canvasWidth={canvasWidth}
         canvasHeight={canvasHeight}
+        clips={clips}
         actionTags={actionTags}
         onCreateActionTag={handleCreateActionTag}
         onDeleteActionTag={handleDeleteActionTag}
@@ -13373,6 +14356,7 @@ export default function App() {
         assetFolders={assetFolders}
         onCreateAssetFolder={handleCreateAssetFolder}
         onInsertLibraryItem={handleInsertLibraryItem}
+        onInsertBundle={handleInsertAssetBundle}
         onSaveCurrentLayerToLibrary={handleSaveCurrentLayerToLibrary}
         onSaveSelectionToLibrary={handleSaveSelectionToLibrary}
         onAddUploadedLibraryItem={handleAddUploadedLibraryItem}
@@ -13645,6 +14629,9 @@ export default function App() {
         onChangeSymmetryConfig={handleChangeSymmetryConfig}
         workMode={workMode}
         onChangeWorkMode={handleChangeWorkMode}
+        workModeVisualPrefs={workModeVisualPrefs}
+        onOpenWorkModePreferences={() => openLayoutModal('workmodes')}
+        onOpenImportReference={() => setReferenceImportModalOpen(true)}
         stageParallaxConfig={stageParallaxConfig}
         onChangeStageParallaxConfig={setStageParallaxConfig}
         onUpdateLayerParallaxSpeed={handleUpdateLayerParallaxSpeed}
@@ -13672,6 +14659,8 @@ export default function App() {
         onCaptureTileFromCanvas={handleCaptureTileFromCanvas}
         activeFightingProfile={activeFightingProfile}
         onApplyFightingProfile={handleApplyFightingProfile}
+        showProfileGuides={showProfileGuides}
+        onToggleProfileGuides={handleToggleProfileGuides}
         onAddStageRoleLayer={handleAddStageRoleLayer}
         onFocusTilesetsPanel={() => handleFocusPanel('tilesets')}
         onStudioNotify={(msg) => {
@@ -13679,22 +14668,23 @@ export default function App() {
           setTimeout(() => setImportNotification(null), 2600);
         }}
         onOpenVisualHelp={handleOpenVisualHelpTopic}
-        dummiePose={dummiePose}
-        onChangeDummiePose={handleChangeDummiePose}
-        onTransferDummiePoseToCharacter={handleTransferDummiePoseToCharacter}
         sharedRefSession={refAnalysisSession}
         onChangeSharedRefSession={setRefAnalysisSession}
         sharedActiveRefIndex={activeRefAnalysisIndex}
         onChangeSharedActiveRefIndex={setActiveRefAnalysisIndex}
-        sharedPoseA={inbetweenPoseA}
-        sharedPoseB={inbetweenPoseB}
-        onChangeSharedPoseA={setInbetweenPoseA}
-        onChangeSharedPoseB={setInbetweenPoseB}
-        onCommitMotionTransferFrames={handleCommitMotionTransferFrames}
-        onCommitInbetweenFrames={handleCommitInbetweenFrames}
         onCommitAnalysisLayers={handleCommitReferenceAnalysisLayers}
+        onSendRefSessionToReferenceLayer={handleSendRefSessionToReferenceLayer}
+        onOpenAddReferenceLayerModal={() => setReferenceImportModalOpen(true)}
+        onCreateLayerReferenceGroup={handleCreateLayerReferenceGroup}
+        onUpdateLayerReferenceConfig={handleUpdateLayerReferenceConfigByIndex}
         onCommitStudioGeneratedLayers={handleCommitStudioGeneratedLayers}
+        onSendStageReferenceLayer={handleSendStageReferenceLayer}
+        onRequestSaveAsset={(draft) => setSaveAssetDraft(draft)}
+        onRequestSaveLayerAsAsset={openSaveLayerAsAsset}
+        onRequestSaveFxAsAsset={openSaveFxAsAsset}
+        onRequestSaveGroupAsAsset={openSaveGroupAsAsset}
         onFocusPanel={handleFocusPanel}
+        focusedPanelSignal={focusedPanelSignal}
         centerCanvas={
           <CanvasViewport
             width={canvasWidth}
@@ -13785,7 +14775,10 @@ export default function App() {
             onCenterAllReferences={handleCenterAllReferences}
             onDropLibraryAssetAt={handleDropLibraryAssetAt}
             combatTestActive={combatTestActive}
+            fightingTestLocked={isFightingTestLocked}
             onExitCombatTest={() => setCombatTestActive(false)}
+            combatControls={combatControls}
+            combatMovement={combatMovement}
             editingMask={editingMask}
             onUpdateLayerMaskPixels={handleUpdateLayerMaskPixels}
             transformSession={transformSession}
@@ -13864,9 +14857,32 @@ export default function App() {
             tilesets={tilesets}
             onChangeTileToolConfig={setTileToolConfig}
             onCommitTileLayerEdit={handleCommitTileLayerEdit}
-            dummiePose={dummiePose}
+            onUpdateLayerReferenceConfig={handleUpdateLayerReferenceConfigById}
+            onRequestSaveSelectionAsAsset={openSaveSelectionAsAsset}
+            onRequestSaveLayerAsAsset={() => openSaveLayerAsAsset(currentLayerIndex)}
+            onRequestSaveCanvasAsAsset={openSaveCanvasAsAsset}
           />
         }
+      />
+
+      {/* Reference Layer Non-Destructive Import Modal (PNG, WEBP, GIF, Spritesheet, Sequence) */}
+      <StudioTopLayerPortal isOpen={referenceImportModalOpen} tier="modal" autoFocus ariaRole="dialog">
+        <ReferenceLayerImportModal
+          isOpen={referenceImportModalOpen}
+          canvasWidth={canvasWidth}
+          canvasHeight={canvasHeight}
+          onClose={() => setReferenceImportModalOpen(false)}
+          onCreateReferenceLayer={handleCreateReferenceLayerFromPayload}
+          onNotify={(msg) => setImportNotification(msg)}
+        />
+      </StudioTopLayerPortal>
+
+      {/* Global Save as Asset Modal */}
+      <SaveAsAssetModal
+        draft={saveAssetDraft}
+        folders={assetFolders}
+        onClose={() => setSaveAssetDraft(null)}
+        onConfirmSave={handleConfirmSaveAssetModal}
       />
 
       {/* Export Modal with Animated GIF, Spritesheet, PNG Sequence ZIP, Single Frame & Work Mode Export */}
@@ -13883,20 +14899,48 @@ export default function App() {
 
       {/* Advanced FX Studio & Modular FX Lab Modal */}
       <StudioTopLayerPortal isOpen={fxStudioModalOpen} tier="modal" autoFocus ariaRole="dialog">
-        <FxStudioModal
-          isOpen={fxStudioModalOpen}
-          onClose={() => setFxStudioModalOpen(false)}
-          initialTab={fxStudioTab}
-          initialRecipe={fxStudioInitialRecipe}
-          canvasWidth={canvasWidth}
-          canvasHeight={canvasHeight}
-          activePaletteColors={activePaletteColors}
-          activeCanvasGrid={currentFrame?.layers[currentLayerIndex]?.pixels || null}
-          activeCanvasLayerName={currentFrame?.layers[currentLayerIndex]?.name}
-          performanceMode={performanceMode}
-          onInjectResult={handleInjectFxStudioResult}
-          onShowToast={(msg) => setImportNotification(msg)}
-        />
+        {(() => {
+          const studioPals = fxStudioModalOpen
+            ? extractStudioPalettes({
+                frames,
+                activeFrameIndex: currentFrameIndex,
+                layerGroups,
+                activePaletteColors,
+              })
+            : {
+                projectPalette: activePaletteColors,
+                characterPalette: activePaletteColors,
+                stagePalette: activePaletteColors,
+              };
+          return (
+            <FxStudioModal
+              isOpen={fxStudioModalOpen}
+              onClose={() => setFxStudioModalOpen(false)}
+              initialTab={fxStudioTab}
+              initialRecipe={fxStudioInitialRecipe}
+              canvasWidth={canvasWidth}
+              canvasHeight={canvasHeight}
+              activePaletteColors={activePaletteColors}
+              projectPaletteColors={studioPals.projectPalette}
+              characterPaletteColors={studioPals.characterPalette}
+              stagePaletteColors={studioPals.stagePalette}
+              activeCanvasGrid={currentFrame?.layers[currentLayerIndex]?.pixels || null}
+              activeCanvasLayerName={currentFrame?.layers[currentLayerIndex]?.name}
+              personalAssets={userLibraryItems}
+              projectName={projectName}
+              onSaveFxAssetToLibrary={handleAddUploadedLibraryItem}
+              onUpdateFxAssetTags={(id, tags) => handleUpdateLibraryItem(id, { tags })}
+              onDeleteFxAssetFromLibrary={handleDeleteLibraryItem}
+              onInsertAssetToProject={(asset) => {
+                handleInsertLibraryItem(asset, 'new_layer');
+                setFxStudioModalOpen(false);
+              }}
+              performanceMode={performanceMode}
+              onInjectResult={handleInjectFxStudioResult}
+              onShowToast={(msg) => setImportNotification(msg)}
+            />
+          );
+        })()}
       </StudioTopLayerPortal>
 
       {/* Local Standalone Windows .EXE Installer Builder Modal */}
@@ -14328,6 +15372,38 @@ export default function App() {
         })()}
       </StudioTopLayerPortal>
 
+      {/* Work Mode Switch Panels Confirmation Modal */}
+      <StudioTopLayerPortal
+        isOpen={pendingWorkModeSwitch !== null}
+        tier="modal"
+        autoFocus
+        ariaRole="dialog"
+      >
+        {pendingWorkModeSwitch && (
+          <WorkModeSwitchPanelsModal
+            isOpen={true}
+            fromMode={workMode}
+            targetMode={pendingWorkModeSwitch}
+            onConfirm={(decision, rememberChoice) => {
+              const target = pendingWorkModeSwitch;
+              setPendingWorkModeSwitch(null);
+              if (rememberChoice) {
+                setWorkModeVisualPrefs((prev) => {
+                  const next: WorkModeVisualPreferences = {
+                    ...prev,
+                    panelSwitchBehavior: decision,
+                  };
+                  saveWorkModeVisualPreferences(next);
+                  return next;
+                });
+              }
+              applyWorkModeChange(target, decision);
+            }}
+            onCancel={() => setPendingWorkModeSwitch(null)}
+          />
+        )}
+      </StudioTopLayerPortal>
+
       {/* Web Preview Window Minimize Restore Bar (renders cleanly above HomeScreen & Workspace) */}
       <StudioTopLayerPortal isOpen={isWindowMinimized} tier="critical">
         <div
@@ -14393,6 +15469,12 @@ export default function App() {
           currentHeight={canvasHeight}
           layersCount={currentFrame?.layers.length || 1}
           framesCount={frames.length}
+          animationBounds={currentAnimationBounds}
+          safetyMarginPct={animationSafetyMarginPct}
+          onChangeSafetyMarginPct={setAnimationSafetyMarginPct}
+          autoExpandOnOverflow={autoExpandCanvasOnOverflow}
+          onToggleAutoExpandOnOverflow={setAutoExpandCanvasOnOverflow}
+          onFitToAnimationBounds={handleFitCanvasToAnimationBounds}
           onApply={handleApplyCanvasSize}
         />
       </StudioTopLayerPortal>
@@ -14609,13 +15691,17 @@ export default function App() {
           onToggleUiEditMode={() => executeCommandById('cmd.toggle_ui_edit_mode', false)}
           selectionDisplayConfig={selectionDisplayConfig}
           onChangeSelectionDisplayConfig={setSelectionDisplayConfig}
+          activeWorkMode={workMode}
+          onChangeWorkMode={handleChangeWorkMode}
+          workModeVisualPrefs={workModeVisualPrefs}
+          onChangeWorkModeVisualPrefs={setWorkModeVisualPrefs}
         />
       </StudioTopLayerPortal>
 
       {/* Professional Studio Home Screen (Startup Hub, Recent Projects, Quick Templates & Startup Preferences) */}
-      <StudioTopLayerPortal isOpen={homeScreenOpen} tier="overlay">
+      <StudioTopLayerPortal isOpen={homeScreenOpen || openDocuments.length === 0} tier="overlay">
         <HomeScreen
-          isOpen={homeScreenOpen}
+          isOpen={homeScreenOpen || openDocuments.length === 0}
           initialSection={homeScreenSection}
           hasActiveDocument={openDocuments.length > 0}
           activeDocumentName={`${projectName} (${canvasWidth}×${canvasHeight} px · ${documentDpi} DPI)`}

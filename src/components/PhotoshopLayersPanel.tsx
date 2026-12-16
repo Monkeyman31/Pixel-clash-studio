@@ -41,6 +41,10 @@ import {
   Scan,
   Maximize,
   HelpCircle,
+  Ghost,
+  RotateCcw,
+  Upload,
+  BookmarkPlus,
 } from 'lucide-react';
 import {
   Frame,
@@ -49,7 +53,9 @@ import {
   LayerBlendMode,
   LayerGroup,
   LayerMaskType,
+  LayerReferenceConfig,
   LayerType,
+  ReferenceLayerColorPreset,
 } from '../types';
 import { DEFAULT_ADJUSTMENT_CONFIG } from '../utils/colorFilters';
 import { renderPixelGridToCanvas, ThumbnailBoundsMode } from '../utils/pixelMath';
@@ -58,6 +64,10 @@ import {
   isTimelineMovementOnlyGroup,
   ProjectLayerTrack,
 } from '../utils/layerTracks';
+import {
+  DEFAULT_LAYER_REFERENCE_CONFIG,
+  isReferenceLayer,
+} from '../utils/referenceLayerEngine';
 import { StudioSlider } from './StudioSlider';
 import { STUDIO_Z } from './StudioTopLayer';
 
@@ -142,6 +152,12 @@ export interface PhotoshopLayersPanelProps {
   onChangeThumbSizeMode?: (s: 'sm' | 'md' | 'lg') => void;
   performanceMode?: 'quality' | 'balanced' | 'performance';
   onOpenVisualHelp?: (helpId: string) => void;
+  onOpenAddReferenceLayerModal?: () => void;
+  onCreateLayerReferenceGroup?: () => void;
+  onUpdateLayerReferenceConfig?: (layerIndex: number, patch: Partial<LayerReferenceConfig>) => void;
+  onRequestSaveLayerAsAsset?: (layerIndex: number) => void;
+  onRequestSaveFxAsAsset?: (layerIndex: number) => void;
+  onRequestSaveGroupAsAsset?: (groupId: string) => void;
 }
 
 const BLEND_MODE_OPTIONS: { value: LayerBlendMode; label: string; group?: string }[] = [
@@ -538,6 +554,12 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   onDuplicateGroupToAllFrames,
   performanceMode = 'balanced',
   onOpenVisualHelp,
+  onOpenAddReferenceLayerModal,
+  onCreateLayerReferenceGroup,
+  onUpdateLayerReferenceConfig,
+  onRequestSaveLayerAsAsset,
+  onRequestSaveFxAsAsset,
+  onRequestSaveGroupAsAsset,
 }) => {
   currentThumbPerfMode = performanceMode;
   const [searchQuery, setSearchQuery] = useState('');
@@ -595,6 +617,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = useState('');
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [showRefOptionsDrawer, setShowRefOptionsDrawer] = useState(true);
 
   const [draggedTrack, setDraggedTrack] = useState<{ trackKey: string; idx: number } | null>(null);
   const [draggedGroupId, setDraggedGroupId] = useState<string | null>(null);
@@ -602,6 +625,11 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   const [isSliderInteracting, setIsSliderInteracting] = useState(false);
 
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [groupContextMenu, setGroupContextMenu] = useState<{
+    groupId: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const [ctxSubmenu, setCtxSubmenu] = useState<'group' | 'mask' | 'lock' | 'color' | null>(null);
   const [maskMenuPos, setMaskMenuPos] = useState<{ left: number; top: number }>({ left: 100, top: 200 });
   const [specialMenuPos, setSpecialMenuPos] = useState<{ left: number; top: number }>({ left: 100, top: 200 });
@@ -643,7 +671,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   }, [isSliderInteracting]);
 
   useEffect(() => {
-    if (!contextMenu && !colorPopoverTarget && !showSpecialLayerMenu && !showMaskCreateMenu) return;
+    if (!contextMenu && !groupContextMenu && !colorPopoverTarget && !showSpecialLayerMenu && !showMaskCreateMenu) return;
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -654,6 +682,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
         return;
       }
       setContextMenu(null);
+      setGroupContextMenu(null);
       setCtxSubmenu(null);
       setColorPopoverTarget(null);
       setShowSpecialLayerMenu(false);
@@ -662,6 +691,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setContextMenu(null);
+        setGroupContextMenu(null);
         setCtxSubmenu(null);
         setColorPopoverTarget(null);
         setShowSpecialLayerMenu(false);
@@ -674,7 +704,7 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [contextMenu, colorPopoverTarget, showSpecialLayerMenu, showMaskCreateMenu]);
+  }, [contextMenu, groupContextMenu, colorPopoverTarget, showSpecialLayerMenu, showMaskCreateMenu]);
 
   const effectiveFrames = useMemo<Frame[]>(() => {
     if (allFrames && allFrames.length > 0) return allFrames;
@@ -701,8 +731,15 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
   );
 
   const visibleLayerGroups = useMemo(
-    () => layerGroups.filter((g) => !isTimelineMovementOnlyGroup(g, projectTracks)),
-    [layerGroups, projectTracks]
+    () =>
+      layerGroups.filter((g) => {
+        if (isTimelineMovementOnlyGroup(g, projectTracks)) return false;
+        if (!showAllProjectLayers && g.frameIndices && g.frameIndices.length > 0) {
+          return visibleTracks.some((t) => t.layer.groupId === g.id);
+        }
+        return true;
+      }),
+    [layerGroups, projectTracks, showAllProjectLayers, visibleTracks]
   );
 
   // Clear selectedGroupId if the group was deleted
@@ -1451,33 +1488,51 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
               ))}
             </select>
           )}
-          <div className="flex justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowNewFolderForm(false)}
-              className="px-2 py-0.5 text-[10px]"
-              style={{ color: 'var(--studio-text-muted)' }}
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (newFolderName.trim()) {
-                  onCreateLayerGroup(newFolderName.trim(), newFolderColor, newFolderParentId || null);
+          <div className="flex items-center justify-between gap-1.5">
+            {onCreateLayerReferenceGroup ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateLayerReferenceGroup();
                   setNewFolderName('');
                   setNewFolderParentId('');
                   setShowNewFolderForm(false);
-                }
-              }}
-              className="px-2.5 py-0.5 rounded text-[10px] font-semibold"
-              style={{
-                backgroundColor: 'var(--studio-accent)',
-                color: 'var(--studio-accent-text)',
-              }}
-            >
-              Crear carpeta
-            </button>
+                }}
+                className="px-2 py-0.5 rounded border text-[10px] font-medium text-sky-300 border-sky-400/35 bg-sky-500/10 hover:bg-sky-500/20"
+              >
+                + Grupo Referencias
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowNewFolderForm(false)}
+                className="px-2 py-0.5 text-[10px]"
+                style={{ color: 'var(--studio-text-muted)' }}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (newFolderName.trim()) {
+                    onCreateLayerGroup(newFolderName.trim(), newFolderColor, newFolderParentId || null);
+                    setNewFolderName('');
+                    setNewFolderParentId('');
+                    setShowNewFolderForm(false);
+                  }
+                }}
+                className="px-2.5 py-0.5 rounded text-[10px] font-semibold"
+                style={{
+                  backgroundColor: 'var(--studio-accent)',
+                  color: 'var(--studio-accent-text)',
+                }}
+              >
+                Crear carpeta
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1582,6 +1637,16 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
                     }}
                     onClick={() => setSelectedGroupId(group.id)}
                     onDoubleClick={() => onToggleGroupCollapse(group.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu(null);
+                      setGroupContextMenu({
+                        groupId: group.id,
+                        x: Math.min(e.clientX, window.innerWidth - 230),
+                        y: Math.min(e.clientY, window.innerHeight - 150),
+                      });
+                    }}
                     style={{
                       position: 'absolute',
                       top: `${topPx}px`,
@@ -1701,6 +1766,14 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
                           title="Clic para seleccionar y ajustar opacidad global · Doble clic para renombrar"
                         >
                           {group.name}
+                        </span>
+                      )}
+                      {group.isReferenceGroup && (
+                        <span
+                          className="px-1 rounded text-[8px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/35 shrink-0"
+                          title="Grupo de Referencias (no se fusiona ni se exporta por defecto)"
+                        >
+                          REF
                         </span>
                       )}
                       <span
@@ -2009,6 +2082,17 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
                           {layer.name}
                         </span>
                       )}
+                      {lType === 'reference' && (
+                        <span
+                          title="Capa de Referencia no destructiva (excluida de mezcla y exportación)"
+                          className="px-1 rounded text-[8px] font-bold bg-sky-500/20 text-sky-300 border border-sky-400/35 shrink-0"
+                        >
+                          REF
+                        </span>
+                      )}
+                      {lType === 'reference' && layer.referenceConfig?.ghostMode && (
+                        <Ghost className="w-2.5 h-2.5 text-cyan-300 shrink-0" />
+                      )}
                     </div>
                   </div>
 
@@ -2103,6 +2187,323 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* ========================================================= */}
+      {/* 2B. OPCIONES DE CAPA DE REFERENCIA (NO DESTRUCTIVA)       */}
+      {/* ========================================================= */}
+      {activeLayer && activeLayer.layerType === 'reference' && resolvedActiveLayerIndex >= 0 && (() => {
+        const refCfg: LayerReferenceConfig = {
+          ...DEFAULT_LAYER_REFERENCE_CONFIG,
+          ...(activeLayer.referenceConfig || {}),
+        };
+        const patchRef = (patch: Partial<LayerReferenceConfig>) => {
+          if (onUpdateLayerReferenceConfig) {
+            onUpdateLayerReferenceConfig(resolvedActiveLayerIndex, patch);
+          } else {
+            updateTrackMetaSafe(activeTrack, {
+              referenceConfig: { ...refCfg, ...patch },
+              ...(patch.lockEdit !== undefined ? { locked: patch.lockEdit } : {}),
+              ...(patch.lockMove !== undefined ? { lockPosition: patch.lockMove } : {}),
+            });
+          }
+        };
+        const COLORIZE_BTNS: { id: ReferenceLayerColorPreset; label: string; dot?: string }[] = [
+          { id: 'original', label: 'Orig' },
+          { id: 'blue', label: 'Azul', dot: '#3b82f6' },
+          { id: 'red', label: 'Rojo', dot: '#ef4444' },
+          { id: 'green', label: 'Verde', dot: '#22c55e' },
+          { id: 'purple', label: 'Morado', dot: '#a855f7' },
+          { id: 'custom', label: 'Pers' },
+        ];
+        return (
+          <div
+            className="border-t shrink-0 flex flex-col"
+            style={{
+              backgroundColor: 'var(--studio-bg-card)',
+              borderColor: 'rgba(56, 189, 248, 0.35)',
+            }}
+          >
+            <div className="px-2 py-1 flex items-center justify-between gap-1 bg-sky-500/10">
+              <button
+                type="button"
+                onClick={() => setShowRefOptionsDrawer((v) => !v)}
+                className="flex items-center gap-1 text-[10px] font-bold text-sky-300 cursor-pointer"
+              >
+                {showRefOptionsDrawer ? (
+                  <ChevronDown className="w-3 h-3" />
+                ) : (
+                  <ChevronRight className="w-3 h-3" />
+                )}
+                <ImageIcon className="w-3 h-3" />
+                <span>Opciones de Capa de Referencia</span>
+              </button>
+              {onOpenAddReferenceLayerModal && (
+                <button
+                  type="button"
+                  onClick={onOpenAddReferenceLayerModal}
+                  title="Importar / Crear nueva capa de referencia"
+                  className="px-1.5 py-0.5 rounded border text-[9px] font-semibold flex items-center gap-1 text-sky-200 border-sky-400/40 bg-sky-500/15 hover:bg-sky-500/25 cursor-pointer"
+                >
+                  <Upload className="w-2.5 h-2.5" />
+                  <span>Nueva Ref.</span>
+                </button>
+              )}
+            </div>
+
+            {showRefOptionsDrawer && (
+              <div className="px-2 py-1.5 max-h-[168px] overflow-y-auto flex flex-col gap-1.5 text-[10px]">
+                {/* Ghost Mode & Invert */}
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1 cursor-pointer text-cyan-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(refCfg.ghostMode)}
+                      onChange={(e) => patchRef({ ghostMode: e.target.checked })}
+                      className="accent-cyan-400"
+                    />
+                    <Ghost className="w-3 h-3" />
+                    <span>Modo fantasma</span>
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(refCfg.invertColors)}
+                      onChange={(e) => patchRef({ invertColors: e.target.checked })}
+                      className="accent-sky-400"
+                    />
+                    <span>Invertir colores</span>
+                  </label>
+                </div>
+
+                {refCfg.ghostMode && (
+                  <StudioSlider
+                    variant="compact"
+                    label="Opac. fantasma"
+                    value={Math.round((refCfg.ghostOpacity ?? 0.45) * 100)}
+                    min={5}
+                    max={100}
+                    step={1}
+                    defaultValue={45}
+                    unit="%"
+                    accentColor="#22d3ee"
+                    onChange={(v) => patchRef({ ghostOpacity: v / 100 })}
+                  />
+                )}
+
+                {/* Colorization */}
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9.5px] opacity-75">Colorización:</span>
+                    {refCfg.colorizePreset === 'custom' && (
+                      <input
+                        type="color"
+                        value={refCfg.colorizeHex || '#3b82f6'}
+                        onChange={(e) => patchRef({ colorizeHex: e.target.value })}
+                        className="w-5 h-4 rounded border-0 bg-transparent cursor-pointer"
+                      />
+                    )}
+                  </div>
+                  <div className="grid grid-cols-6 gap-0.5">
+                    {COLORIZE_BTNS.map((c) => {
+                      const active = refCfg.colorizePreset === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => patchRef({ colorizePreset: c.id })}
+                          className="py-0.5 px-1 rounded border text-[9px] flex items-center justify-center gap-0.5 cursor-pointer"
+                          style={{
+                            backgroundColor: active
+                              ? 'rgba(56, 189, 248, 0.22)'
+                              : 'var(--studio-bg-elevated)',
+                            borderColor: active ? '#38bdf8' : 'var(--studio-border)',
+                            color: active ? '#7dd3fc' : 'var(--studio-text-muted)',
+                          }}
+                        >
+                          {c.dot && (
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: c.dot }}
+                            />
+                          )}
+                          <span>{c.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {refCfg.colorizePreset !== 'original' && (
+                    <StudioSlider
+                      variant="compact"
+                      label="Intens. tinte"
+                      value={Math.round((refCfg.colorizeStrength ?? 0.65) * 100)}
+                      min={10}
+                      max={100}
+                      step={5}
+                      defaultValue={65}
+                      unit="%"
+                      accentColor="#38bdf8"
+                      onChange={(v) => patchRef({ colorizeStrength: v / 100 })}
+                    />
+                  )}
+                </div>
+
+                {/* Non-destructive Scale, Rotation & Offset */}
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                  <div className={refCfg.lockScale ? 'opacity-45 pointer-events-none' : ''}>
+                    <StudioSlider
+                      variant="compact"
+                      label="Escala"
+                      value={Math.round((refCfg.scale ?? 1) * 100)}
+                      min={10}
+                      max={400}
+                      step={1}
+                      defaultValue={100}
+                      unit="%"
+                      onChange={(v) => patchRef({ scale: v / 100 })}
+                    />
+                  </div>
+                  <StudioSlider
+                    variant="compact"
+                    label="Rotación"
+                    value={Math.round(refCfg.rotation ?? 0)}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    defaultValue={0}
+                    unit="°"
+                    onChange={(v) => patchRef({ rotation: v })}
+                  />
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-[9.5px] opacity-75 shrink-0">Desplaz.:</span>
+                  <label className="flex items-center gap-0.5 flex-1 min-w-0">
+                    <span className="opacity-65">X</span>
+                    <input
+                      type="number"
+                      disabled={Boolean(refCfg.lockMove)}
+                      value={Math.round(refCfg.offsetX ?? 0)}
+                      onChange={(e) => patchRef({ offsetX: Number(e.target.value) || 0 })}
+                      className="w-full px-1 py-0.5 rounded border text-[9.5px] font-mono disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--studio-bg-elevated)',
+                        borderColor: 'var(--studio-border)',
+                        color: 'var(--studio-text)',
+                      }}
+                    />
+                  </label>
+                  <label className="flex items-center gap-0.5 flex-1 min-w-0">
+                    <span className="opacity-65">Y</span>
+                    <input
+                      type="number"
+                      disabled={Boolean(refCfg.lockMove)}
+                      value={Math.round(refCfg.offsetY ?? 0)}
+                      onChange={(e) => patchRef({ offsetY: Number(e.target.value) || 0 })}
+                      className="w-full px-1 py-0.5 rounded border text-[9.5px] font-mono disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--studio-bg-elevated)',
+                        borderColor: 'var(--studio-border)',
+                        color: 'var(--studio-text)',
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={Boolean(refCfg.lockMove && refCfg.lockScale)}
+                    onClick={() =>
+                      patchRef({
+                        ...(refCfg.lockScale ? {} : { scale: 1 }),
+                        rotation: 0,
+                        ...(refCfg.lockMove ? {} : { offsetX: 0, offsetY: 0 }),
+                      })
+                    }
+                    title="Restablecer transformación no destructiva"
+                    className="p-1 rounded border hover:brightness-125 disabled:opacity-40 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--studio-bg-elevated)',
+                      borderColor: 'var(--studio-border)',
+                    }}
+                  >
+                    <RotateCcw className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+
+                {/* Reference Locks */}
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={refCfg.lockEdit !== false}
+                      onChange={(e) => patchRef({ lockEdit: e.target.checked })}
+                      className="accent-rose-400"
+                    />
+                    <span>Bloq. edición</span>
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(refCfg.lockMove)}
+                      onChange={(e) => patchRef({ lockMove: e.target.checked })}
+                      className="accent-amber-400"
+                    />
+                    <span>Bloq. mov.</span>
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(refCfg.lockScale)}
+                      onChange={(e) => patchRef({ lockScale: e.target.checked })}
+                      className="accent-sky-400"
+                    />
+                    <span>Bloq. escala</span>
+                  </label>
+                </div>
+
+                {/* Reference Onion Skin */}
+                <div className="flex flex-col gap-1 pt-1 border-t" style={{ borderColor: 'var(--studio-border)' }}>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-amber-200">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(refCfg.onionSkinEnabled)}
+                      onChange={(e) => patchRef({ onionSkinEnabled: e.target.checked })}
+                      className="accent-amber-400"
+                    />
+                    <span>Papel Cebolla de Referencia (Ant + Act + Post)</span>
+                  </label>
+                  {refCfg.onionSkinEnabled && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <StudioSlider
+                        variant="compact"
+                        label="Ant."
+                        value={Math.round((refCfg.onionSkinPrevOpacity ?? 0.35) * 100)}
+                        min={5}
+                        max={85}
+                        step={5}
+                        defaultValue={35}
+                        unit="%"
+                        accentColor="#fb923c"
+                        onChange={(v) => patchRef({ onionSkinPrevOpacity: v / 100 })}
+                      />
+                      <StudioSlider
+                        variant="compact"
+                        label="Post."
+                        value={Math.round((refCfg.onionSkinNextOpacity ?? 0.25) * 100)}
+                        min={5}
+                        max={85}
+                        step={5}
+                        defaultValue={25}
+                        unit="%"
+                        accentColor="#38bdf8"
+                        onChange={(v) => patchRef({ onionSkinNextOpacity: v / 100 })}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ========================================================= */}
       {/* 3. PERMANENT PHOTOSHOP BOTTOM ACTION BAR                  */}
@@ -2297,8 +2698,11 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
           {/* 5. Crear capa de referencia */}
           <button
             type="button"
-            onClick={() => onAddLayer('reference')}
-            title="Crear capa de referencia"
+            onClick={() => {
+              if (onOpenAddReferenceLayerModal) onOpenAddReferenceLayerModal();
+              else onAddLayer('reference');
+            }}
+            title="Nueva Capa de Referencia (PNG, WEBP, GIF, Spritesheet, Secuencia)"
             className="p-1.5 rounded hover:brightness-125 transition-colors text-sky-400"
           >
             <ImageIcon className="w-3.5 h-3.5" />
@@ -2676,13 +3080,23 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
 
           <button
             type="button"
-            disabled={contextMenu.layerIdx <= 0}
+            disabled={
+              contextMenu.layerIdx <= 0 ||
+              isReferenceLayer(ctxLayer, layerGroups) ||
+              isReferenceLayer(layers[contextMenu.layerIdx - 1], layerGroups)
+            }
             onClick={() => {
               if (contextMenu.layerIdx > 0) {
                 onMergeLayers([contextMenu.layerIdx - 1, contextMenu.layerIdx]);
               }
               setContextMenu(null);
             }}
+            title={
+              isReferenceLayer(ctxLayer, layerGroups) ||
+              isReferenceLayer(layers[contextMenu.layerIdx - 1], layerGroups)
+                ? 'Las capas de referencia no pueden fusionarse'
+                : 'Fusionar capa hacia abajo'
+            }
             className="w-full text-left px-3 py-1 hover:bg-white/10 disabled:opacity-35 flex items-center gap-2"
           >
             <Combine className="w-3.5 h-3.5 text-amber-400" />
@@ -2703,11 +3117,16 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
 
           <button
             type="button"
-            disabled={contextMenu.layerIdx < 0}
+            disabled={contextMenu.layerIdx < 0 || ctxLayer?.layerType === 'reference'}
             onClick={() => {
               onRasterizeLayer?.(contextMenu.layerIdx);
               setContextMenu(null);
             }}
+            title={
+              ctxLayer?.layerType === 'reference'
+                ? 'Capa de referencia protegida (no rasterizable)'
+                : 'Rasterizar capa'
+            }
             className="w-full text-left px-3 py-1 hover:bg-white/10 disabled:opacity-35 flex items-center gap-2"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 opacity-70" />
@@ -2995,6 +3414,52 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
 
           <div className="my-1 border-t" style={{ borderColor: 'var(--studio-border)' }} />
 
+          {contextMenu.layerIdx >= 0 && onRequestSaveLayerAsAsset && (
+            <button
+              type="button"
+              onClick={() => {
+                onRequestSaveLayerAsAsset(contextMenu.layerIdx);
+                setContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-1 hover:bg-emerald-500/15 text-emerald-300 flex items-center gap-2 font-semibold"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Guardar capa como Asset</span>
+            </button>
+          )}
+
+          {contextMenu.layerIdx >= 0 &&
+            Boolean(ctxLayer.fxRecipe) &&
+            onRequestSaveFxAsAsset && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestSaveFxAsAsset(contextMenu.layerIdx);
+                  setContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1 hover:bg-amber-500/15 text-amber-300 flex items-center gap-2 font-semibold"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                <span>Guardar FX como Asset</span>
+              </button>
+            )}
+
+          {ctxLayer.groupId && onRequestSaveGroupAsAsset && (
+            <button
+              type="button"
+              onClick={() => {
+                onRequestSaveGroupAsAsset(ctxLayer.groupId!);
+                setContextMenu(null);
+              }}
+              className="w-full text-left px-3 py-1 hover:bg-sky-500/15 text-sky-300 flex items-center gap-2"
+            >
+              <Folder className="w-3.5 h-3.5 text-sky-400" />
+              <span>Guardar grupo como Asset</span>
+            </button>
+          )}
+
+          <div className="my-1 border-t" style={{ borderColor: 'var(--studio-border)' }} />
+
           <button
             type="button"
             disabled={
@@ -3020,6 +3485,76 @@ export const PhotoshopLayersPanel: React.FC<PhotoshopLayersPanelProps> = ({
         </div>,
           document.body
         )}
+
+      {/* Group Right-Click Context Menu */}
+      {groupContextMenu &&
+        typeof document !== 'undefined' &&
+        (() => {
+          const targetGroup = visibleLayerGroups.find((g) => g.id === groupContextMenu.groupId);
+          if (!targetGroup) return null;
+          return createPortal(
+            <div
+              data-ps-ctx-menu
+              style={{
+                position: 'fixed',
+                left: groupContextMenu.x,
+                top: groupContextMenu.y,
+                zIndex: STUDIO_Z.CONTEXT_MENU,
+                backgroundColor: 'var(--studio-bg-panel)',
+                borderColor: 'var(--studio-border-strong)',
+                color: 'var(--studio-text)',
+              }}
+              className="w-56 rounded-lg border shadow-2xl py-1 text-[11px] font-sans"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider truncate border-b mb-1"
+                style={{ borderColor: 'var(--studio-border)', color: 'var(--studio-text-muted)' }}
+              >
+                Grupo · {targetGroup.name}
+              </div>
+              {onRequestSaveGroupAsAsset && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRequestSaveGroupAsAsset(targetGroup.id);
+                    setGroupContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-emerald-500/15 text-emerald-300 flex items-center gap-2 font-semibold"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Guardar grupo como Asset</span>
+                </button>
+              )}
+              {onDuplicateGroupToAllFrames && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDuplicateGroupToAllFrames(targetGroup.id);
+                    setGroupContextMenu(null);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-white/10 flex items-center gap-2"
+                >
+                  <Copy className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Duplicar grupo en todos los frames</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingGroupId(targetGroup.id);
+                  setEditingGroupName(targetGroup.name);
+                  setGroupContextMenu(null);
+                }}
+                className="w-full text-left px-3 py-1.5 hover:bg-white/10 flex items-center gap-2"
+              >
+                <TypeIcon className="w-3.5 h-3.5 opacity-75" />
+                <span>Renombrar grupo</span>
+              </button>
+            </div>,
+            document.body
+          );
+        })()}
     </div>
   );
 };

@@ -51,6 +51,7 @@ interface ViewportRulersAndGuidesProps {
   onChangeGuidesConfig?: (next: GuidesConfig) => void;
   onOpenGuidesModal?: (tab?: GuidesModalTab) => void;
   onFocusGuidesContext?: () => void;
+  fightingTestLocked?: boolean;
 }
 
 interface GuideDragState {
@@ -97,6 +98,7 @@ export const ViewportRulersAndGuides: React.FC<ViewportRulersAndGuidesProps> = (
   onChangeGuidesConfig,
   onOpenGuidesModal,
   onFocusGuidesContext,
+  fightingTestLocked = false,
 }) => {
   const hRulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const vRulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -561,6 +563,7 @@ export const ViewportRulersAndGuides: React.FC<ViewportRulersAndGuidesProps> = (
     if (!contextMenu) return;
     const close = () => setContextMenu(null);
     const onKey = (e: KeyboardEvent) => {
+      if (fightingTestLocked) return;
       if (e.key === 'Escape') setContextMenu(null);
     };
     window.addEventListener('mousedown', close);
@@ -569,7 +572,7 @@ export const ViewportRulersAndGuides: React.FC<ViewportRulersAndGuidesProps> = (
       window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu]);
+  }, [contextMenu, fightingTestLocked]);
 
   const cycleUnit = () => {
     if (!onChangeGuidesConfig) return;

@@ -24,6 +24,7 @@
     --studio-text-muted: #94a3b8;
     --studio-icon-color: #cbd5e1;
     --studio-accent: #fbbf24;
+    --studio-accent-soft: rgba(251, 191, 36, 0.16);
     --studio-accent-text: #0f172a;
     --studio-radius: 0.75rem;
     --studio-btn-radius: 0.5rem;
@@ -40,6 +41,20 @@
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
+    transition: background-color 260ms ease, color 220ms ease;
+  }
+
+  header,
+  aside,
+  nav,
+  .studio-panel-surface,
+  .studio-header-surface,
+  .studio-theme-transition {
+    transition:
+      background-color 260ms ease,
+      border-color 260ms ease,
+      color 220ms ease,
+      box-shadow 260ms ease;
   }
 
   .font-mono {

@@ -357,6 +357,7 @@ export interface LayerGroup {
   blendMode?: LayerBlendMode;
   playbackMode?: 'loop' | 'pingpong' | 'once';
   fps?: number;
+  isReferenceGroup?: boolean; // Grupo dedicado de Capas de Referencia (no se exporta ni se fusiona)
 }
 
 export interface LayerAdjustmentConfig {
@@ -629,6 +630,43 @@ export interface VectorToolConfig {
   storeOnVectorLayer: boolean;
 }
 
+export type ReferenceLayerColorPreset =
+  | 'original'
+  | 'red'
+  | 'blue'
+  | 'green'
+  | 'purple'
+  | 'custom';
+
+export type ReferenceLayerSourceKind =
+  | 'png'
+  | 'webp'
+  | 'gif'
+  | 'spritesheet'
+  | 'sequence'
+  | 'empty';
+
+export interface LayerReferenceConfig {
+  ghostMode: boolean;
+  ghostOpacity: number; // 0.05..1
+  colorizePreset: ReferenceLayerColorPreset;
+  colorizeHex: string;
+  colorizeStrength: number; // 0..1
+  invertColors: boolean;
+  scale: number; // 0.1..4.0
+  rotation: number; // -180..180 deg
+  offsetX: number;
+  offsetY: number;
+  lockEdit: boolean; // ☑ Bloquear edición
+  lockMove: boolean; // ☑ Bloquear movimiento
+  lockScale: boolean; // ☑ Bloquear escala
+  onionSkinEnabled: boolean; // Papel Cebolla de Referencia (Frame anterior + actual + posterior)
+  onionSkinPrevOpacity: number; // 0.05..0.85
+  onionSkinNextOpacity: number; // 0.05..0.85
+  sourceName?: string;
+  sourceKind?: ReferenceLayerSourceKind;
+}
+
 export interface Layer {
   id: string;
   trackId?: string; // Stable project-wide layer track identifier across animation frames
@@ -647,6 +685,7 @@ export interface Layer {
   groupId?: string | null;
   colorTag?: string; // Photoshop-style layer identification color
   layerType?: LayerType;
+  referenceConfig?: LayerReferenceConfig;
   adjustment?: LayerAdjustmentConfig;
   smartSourceName?: string; // Preserved metadata for smart layers
   keyframes?: LayerKeyframe[]; // Per-layer hybrid After Effects keyframes
@@ -679,15 +718,35 @@ export interface ClipboardData {
 }
 
 export type AssetCategory =
-  | 'character'
-  | 'stage'
+  | 'personajes'
+  | 'npcs'
+  | 'escenarios'
+  | 'props'
+  | 'tilesets'
+  | 'fx'
+  | 'particulas'
   | 'hud'
-  | 'vfx'
-  | 'particles'
-  | 'projectiles'
-  | 'sounds'
-  | 'ui'
-  | 'references';
+  | 'retratos'
+  | 'armas'
+  | 'audio'
+  | 'musica'
+  | 'voces'
+  | 'animaciones'
+  | 'personalizados';
+
+export type AssetSourceKind =
+  | 'selection'
+  | 'layer'
+  | 'group'
+  | 'canvas'
+  | 'fx'
+  | 'frame'
+  | 'animation'
+  | 'tileset'
+  | 'hud'
+  | 'prop'
+  | 'upload'
+  | 'preset';
 
 export type AssetOrigin = 'preset' | 'ai' | 'user';
 
@@ -701,6 +760,11 @@ export interface AssetMetadata {
   mimeType?: string;
 }
 
+export interface AssetLibraryFrame {
+  pixels: (string | null)[][];
+  durationMs?: number;
+}
+
 export interface AssetLibraryItem {
   id: string;
   name: string;
@@ -709,13 +773,27 @@ export interface AssetLibraryItem {
   width: number;
   height: number;
   pixels: (string | null)[][];
+  frames?: AssetLibraryFrame[]; // Multi-frame animation assets
+  propViews?: PropMultiViewBundle; // Multi-angle previews (Frontal, Lateral, 3/4) for Props
+  voxelModelSnapshot?: PropVoxelModel;
+  assetSourceKind?: AssetSourceKind;
   createdAt: string;
   description?: string;
   folder?: string;
   tags?: string[];
   favorite?: boolean;
-  mediaDataUrl?: string; // For sounds (.wav/.mp3/.ogg) or reference high-res media
+  mediaDataUrl?: string; // For audio (.wav/.mp3/.ogg) or reference high-res media
   metadata?: AssetMetadata;
+}
+
+export interface AssetBundle {
+  id: string;
+  name: string;
+  description?: string;
+  itemIds: string[];
+  tags: string[];
+  createdAt: string;
+  color: string;
 }
 
 export type ReferenceBlendMode = 'normal' | 'multiply' | 'overlay' | 'screen' | 'difference';
@@ -966,11 +1044,8 @@ export interface AiPhaseOneAnalysis {
 
 export type AiWorkspaceSection =
   | 'personajes'
-  | 'transferencia_movimiento'
-  | 'poses_dummie'
   | 'reconocimiento_referencias'
   | 'animaciones'
-  | 'inbetweens'
   | 'fx_lab'
   | 'escenarios'
   | 'hud_ui'
@@ -1007,8 +1082,6 @@ export interface AiGenerationStatsSnapshot {
     personajes: number;
     poses: number;
     animaciones: number;
-    inbetweens: number;
-    transferencia?: number;
     fx: number;
     escenarios: number;
     hud: number;
@@ -1103,17 +1176,6 @@ export interface ReferenceBodyPartMarker {
   h?: number;
   manual: boolean;
   confidence: number;
-}
-
-export interface ReferenceSketchShape {
-  id: string;
-  tool: ReferenceSketchTool;
-  partId?: ReferenceBodyPartId;
-  x1: number; // normalized 0..1
-  y1: number; // normalized 0..1
-  x2: number; // normalized 0..1
-  y2: number; // normalized 0..1
-  color: string;
 }
 
 export interface ReferenceRecognitionResult {
@@ -1301,57 +1363,6 @@ export interface AiExplanationReport {
   generatedAt: number;
 }
 
-export type MotionTransferSourceFormat = 'gif' | 'webp' | 'spritesheet' | 'png_sequence';
-
-export type MotionTransferFidelity = 'free' | 'follow' | 'exact';
-
-export interface MotionTransferFrameAnalysis {
-  index: number;
-  delayMs: number;
-  grid: (string | null)[][];
-  dataUrl: string;
-  dummiePose: DummiePose;
-  centerOfGravity: { x: number; y: number };
-  direction: string;
-  motionEnergy: number; // 0..100
-  arcAngleDeg: number;
-  isKeyframe: boolean;
-  silhouettePixels: number;
-}
-
-export interface MotionTransferReferenceSummary {
-  sourceName: string;
-  format: MotionTransferSourceFormat;
-  width: number;
-  height: number;
-  frameCount: number;
-  keyframeIndices: number[];
-  isLoopCycle: boolean;
-  cycleLabel: string;
-  detectedGridCols?: number;
-  detectedGridRows?: number;
-  detectedRowsInfo?: string[];
-  avgDelayMs: number;
-  dominantDirection: string;
-}
-
-export interface TargetCharacterAnatomyReport {
-  layerName: string;
-  width: number;
-  height: number;
-  heightRatio: number;
-  headRatio: number;
-  armSpanRatio: number;
-  legRatio: number;
-  proportionArchetype: string;
-  silhouettePixels: number;
-  paletteCount: number;
-  palette: string[];
-  outlinePx: number;
-  detectedStyle: string;
-  hasCharacter: boolean;
-}
-
 export type DitherPatternType =
   | 'checkered'
   | 'sparse'
@@ -1457,6 +1468,7 @@ export interface ProjectState {
   referenceGroups?: ReferenceGroup[];
   guides?: CanvasGuide[];
   workMode?: ProjectWorkMode;
+  excludeReferencesFromExport?: boolean;
 }
 
 export type OnionSkinDisplayMode =
@@ -1663,155 +1675,8 @@ export interface SampledColorInfo {
 }
 
 // =========================================================
-// SYSTEM 5: INTELLIGENT 2D POSE DUMMIE & DUMMIE MASTER
+// SYSTEM 5: ANÁLISIS DE REFERENCIAS & ETIQUETADO ANATÓMICO
 // =========================================================
-export type DummieViewPreset =
-  | 'front'
-  | 'three_quarter_front'
-  | 'profile'
-  | 'three_quarter_back'
-  | 'back'
-  | 'top'
-  | 'bottom'
-  | 'custom'
-  // Legacy compatibility aliases
-  | 'three_quarter'
-  | 'side'
-  | 'dynamic';
-
-export type DummieDisplayMode =
-  | 'anatomical'
-  | 'monochrome'
-  | 'custom'
-  | 'silhouette'
-  | 'xray';
-
-export interface DummieSavedCameraView {
-  id: string;
-  name: string;
-  preset: DummieViewPreset;
-  yaw: number;
-  pitch: number;
-  roll: number;
-  zoom: number;
-  panX: number;
-  panY: number;
-  createdAt: number;
-}
-
-export type DummieAnchorMode = 'total' | 'partial' | 'free';
-export type DummieVolumeShape = 'box' | 'cylinder' | 'sphere';
-export type DummieColorGroup = 'head' | 'torso' | 'arm_l' | 'arm_r' | 'leg_l' | 'leg_r' | 'extra';
-export type PoseLibraryPresetId =
-  | 'idle'
-  | 'walk'
-  | 'run'
-  | 'jump'
-  | 'attack'
-  | 'kick'
-  | 'block'
-  | 'hurt'
-  | 'victory';
-
-export type DummieCoreBoneId =
-  | 'pelvis'
-  | 'abdomen'
-  | 'chest'
-  | 'neck'
-  | 'head'
-  | 'arm_l'
-  | 'forearm_l'
-  | 'hand_l'
-  | 'arm_r'
-  | 'forearm_r'
-  | 'hand_r'
-  | 'thigh_l'
-  | 'calf_l'
-  | 'foot_l'
-  | 'thigh_r'
-  | 'calf_r'
-  | 'foot_r'
-  | 'tail_1'
-  | 'tail_2'
-  | 'wing_l'
-  | 'wing_r'
-  | 'ear_l'
-  | 'ear_r'
-  | 'horn_l'
-  | 'horn_r';
-
-export interface DummieBoneState {
-  id: string;
-  label: string;
-  parentId: string | null;
-  group: DummieColorGroup;
-  shape: DummieVolumeShape;
-  rx: number; // Simplified X pitch (-145..145 deg, forward/back tilt toward camera)
-  ry: number; // Simplified Y yaw (-145..145 deg, left/right twist)
-  rz: number; // Simplified Z roll (-180..180 deg, primary 2D plane swing)
-  length: number; // Relative anatomical unit length
-  radius: number; // Relative cross-section radius / thickness
-  widthRatio?: number; // Box width multiplier relative to radius
-  depthOffset: number; // Manual Z depth nudge (-1.5..1.5, Adelante / Atrás)
-  foreshorten: number; // Manual escorzo perspective compression multiplier (0.4..1.4)
-  scaleLength?: number; // Individual segment length multiplier (0.35..2.4)
-  scaleWidth?: number; // Individual segment width/volume multiplier (0.35..2.4)
-  deformSkew?: number; // Individual taper/shear deformation (-45..45 deg)
-  anchorMode: DummieAnchorMode;
-  freeOffsetX?: number; // Local offset when anchorMode is 'free' or 'partial'
-  freeOffsetY?: number;
-  mirrorId?: string;
-  locked?: boolean;
-  optionalKind?: 'tail' | 'wings' | 'ears' | 'horns' | 'custom';
-}
-
-export interface DummieOptionalFeatures {
-  tail: boolean;
-  wings: boolean;
-  ears: boolean;
-  horns: boolean;
-}
-
-export interface DummieDisplaySettings {
-  viewPreset: DummieViewPreset;
-  cameraYawDeg: number; // Default +28 deg for 3/4 view (-180..180)
-  cameraPitchDeg: number; // Bounded 2.5D vertical angle (-70..70)
-  cameraRollDeg?: number; // Bounded 2.5D tilt/inclinación (-45..45)
-  cameraLocked?: boolean; // Bloquear Cámara
-  perspectiveStrength: number; // 0..1 foreshortening intensity
-  displayMode?: DummieDisplayMode; // Colores Anatómicos | Monocromático | Personalizado | Silueta | Rayos X
-  customGroupColors?: Partial<Record<DummieColorGroup, string>>;
-  customBoneColors?: Record<string, string>;
-  silhouetteMode: boolean; // Vista Silueta (synced with displayMode === 'silhouette')
-  silhouetteColor: string;
-  showJointCaps: boolean; // Spherical articulation caps
-  showCenterOfGravity: boolean; // Equilibrium plumb line + weight + force arrow
-  showBoneLabels: boolean;
-  showGroundShadow: boolean;
-  autoSymmetry: boolean;
-  overlayOnCanvas: boolean;
-  overlayOpacity: number;
-  canvasOffsetX: number; // Normalized 0..1 on main canvas
-  canvasOffsetY: number; // Normalized 0..1 on main canvas
-  canvasScale: number; // Scale relative to main canvas height
-}
-
-export interface DummiePose {
-  id: string;
-  name: string;
-  category: string;
-  presetId?: PoseLibraryPresetId | 'custom';
-  rootOffsetX: number; // Normalized root offset (-0.4..0.4)
-  rootOffsetY: number; // Normalized root offset (-0.4..0.4)
-  bodyScale: number; // Overall scale (0.65..1.45)
-  bones: Record<string, DummieBoneState>;
-  customLimbs: DummieBoneState[];
-  optionalFeatures: DummieOptionalFeatures;
-  proportions?: DummieBodyProportions;
-  display: DummieDisplaySettings;
-  updatedAt?: number;
-}
-
 export type SketchPrimitiveType = 'box' | 'circle' | 'volume' | 'cylinder' | 'line' | 'freehand';
 export type ReferenceManualTool =
   | 'point'
@@ -1822,7 +1687,7 @@ export type ReferenceManualTool =
   | 'sketch'
   | 'tag';
 
-export interface DummieSketchShape {
+export interface ReferenceSketchShape {
   id: string;
   type: SketchPrimitiveType;
   x1: number; // Normalized 0..1 inside reference frame
@@ -2044,83 +1909,16 @@ export interface MotionReferenceFrame {
   dataUrl: string;
   grid: (string | null)[][];
   landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>;
-  sketchShapes: DummieSketchShape[];
+  sketchShapes: ReferenceSketchShape[];
   manualTags?: ReferenceManualTag[];
   reconstructedHierarchy?: ReferenceReconstructedNode[];
   trackedParts?: TrackedPartObservation[];
   trackingReport?: FrameTrackingReport;
-  candidateSolutions?: PoseCandidateSolution[];
+  candidateSolutions?: ReferenceCandidateSolution[];
   selectedCandidateId?: 'A' | 'B' | 'C';
   groupId?: string | null;
   analysis?: ReferenceAnalysisData;
-  pose?: DummiePose;
   confidence: number;
-}
-
-export type MotionTransferAdaptationMode = 'free' | 'adapted' | 'exact';
-
-export interface MotionFrameAnalysis {
-  frameIndex: number;
-  isKeyPose: boolean;
-  keyPoseReason?: string;
-  timeMs: number;
-  delayMs: number;
-  displacementDx: number;
-  displacementDy: number;
-  cogX: number;
-  cogY: number;
-  groundContactLeft: boolean;
-  groundContactRight: boolean;
-  velocity: number;
-}
-
-export interface MotionTransferOptions {
-  adaptationMode: MotionTransferAdaptationMode;
-  sourcePose?: DummiePose;
-  targetLayerIndex?: number;
-  preserveContacts: boolean;
-  preserveTiming: boolean;
-  preserveRootDisplacement: boolean;
-  pixelCleanOutlines: boolean;
-  depthAwareOcclusion: boolean;
-  layerNamePrefix: string;
-}
-
-export interface InbetweenTimingConfig {
-  count: number; // 1, 2, 4, or custom (1..24)
-  speed: number; // 0.25..2.5
-  acceleration: number; // 0..1 (Ease-in)
-  deceleration: number; // 0..1 (Ease-out)
-  bounce: number; // 0..1 (Overshoot/rebound)
-  weight: number; // 0..1 (Gravity dip & follow-through drag)
-  applyToCharacter: boolean;
-}
-
-export interface GeneratedInbetweenFrame {
-  id: string;
-  index: number; // 1..N
-  tLinear: number; // 0..1
-  tEased: number;
-  durationMs: number;
-  pose: DummiePose;
-  manuallyEdited: boolean;
-  previewGrid?: (string | null)[][];
-}
-
-export interface DummiePoseTransferOptions {
-  scope: 'current_frame' | 'reference_sequence';
-  preserveSilhouette: boolean;
-  pixelCleanOutlines: boolean;
-  depthAwareOcclusion: boolean;
-  layerNamePrefix: string;
-  sourcePose?: DummiePose;
-}
-
-export interface DummieSavedPoseEntry {
-  id: string;
-  name: string;
-  createdAt: number;
-  pose: DummiePose;
 }
 
 // =========================================================
@@ -2398,6 +2196,7 @@ export interface CanvasGuide {
   opacity?: number;
   groupId?: string;
   locked?: boolean;
+  visible?: boolean;
   preset?: GuidePresetKind;
 }
 
@@ -2442,12 +2241,28 @@ export type WheelNavigationMode = 'pan' | 'zoom';
 export type ProjectWorkMode =
   | 'fighter'
   | 'stage'
-  | 'hud_ui'
+  | 'animation'
   | 'fx'
-  | 'tileset'
-  | 'portrait'
-  | 'cutscene'
   | 'custom';
+
+export type WorkModeVisualBehaviorPreset =
+  | 'full_dynamic'
+  | 'color_only'
+  | 'functional_only'
+  | 'conservative';
+
+export type WorkModePanelSwitchBehavior = 'ask' | 'keep' | 'replace';
+
+export interface WorkModeVisualPreferences {
+  behaviorPreset: WorkModeVisualBehaviorPreset;
+  changeColorsWithMode: boolean;
+  changeVisualElementsWithMode: boolean;
+  autoSwitchRecommendedPanels: boolean;
+  showModeTips: boolean;
+  showModeQuickActions: boolean;
+  panelSwitchBehavior?: WorkModePanelSwitchBehavior;
+  customModeColors: Record<ProjectWorkMode, string>;
+}
 
 export interface StageGuidesVisibility {
   horizon: boolean;
@@ -2585,20 +2400,35 @@ export type FxOriginTag = 'preset' | 'manual' | 'imported' | 'ai' | 'modified';
 
 export type FxVisualizerBackdrop = 'dark' | 'light' | 'checker' | 'custom';
 
+export type FxEditScopeMode = 'palette_only' | 'morphology_only' | 'both';
+
 export type FxStudioWorkspaceTab =
-  | 'examples'
+  | 'discover'
+  | 'library'
+  | 'shape'
+  | 'palettes'
+  | 'materials'
+  | 'components'
+  | 'movement'
+  | 'fluids'
+  | 'particles'
+  | 'lighting'
+  | 'preview'
+  | 'animation'
+  | 'export'
+  // Legacy & sub-tab IDs routed seamlessly to modular sections/sub-modes
+  | 'pixelfx'
   | 'builder'
+  | 'personal'
+  | 'examples'
   | 'base'
   | 'aura'
   | 'deformers'
   | 'editor'
-  | 'particles'
   | 'rocks'
   | 'smears'
-  | 'fluids'
-  | 'materials'
+  | 'surfaces'
   | 'import'
-  | 'library'
   | 'ai';
 
 // FX Base guide silhouettes
@@ -2644,20 +2474,34 @@ export interface FxMorphologyConfig {
   topHeight: number; // 20..200 (%)
   bottomHeight: number; // 20..200 (%)
   overallHeight: number; // 30..200 (%)
+  symmetryMode?: 'none' | 'horizontal' | 'vertical' | 'quad';
 }
 
-// 9 Deformers + Visual Velocity (non-physical visual motion)
+export type FxMaterialDirectionMode = 'vertical' | 'horizontal' | 'radial' | 'spiral' | 'free';
+
+// Deformers + Physical Wear/Erosion + 3D Rotation + Organic/Direction + Visual Velocity
 export interface FxDeformerConfig {
   enabled: boolean;
   wave: number; // 0..100 (Ondulación)
   curvature: number; // -100..100 (Curvatura)
-  twist: number; // -100..100 (Torsión)
+  twist: number; // -100..100 (Torcedura / Torsión)
+  rupture: number; // 0..100 (Ruptura / Fractura)
   noise: number; // 0..100 (Ruido)
   turbulence: number; // 0..100 (Turbulencia)
   distortion: number; // 0..100 (Distorsión)
+  erosion: number; // 0..100 (Erosión)
+  wear: number; // 0..100 (Desgaste)
   vortex: number; // -100..100 (Vórtice)
   expansion: number; // 0..100 (Expansión)
   contraction: number; // 0..100 (Contracción)
+  vibration: number; // 0..100 (Vibración)
+  // 3D Rotation (pseudo-3D perspective & orientation)
+  rotX: number; // -180..180 deg
+  rotY: number; // -180..180 deg
+  rotZ: number; // -180..180 deg
+  // Organic Mode & Direction Control
+  organicMode: boolean;
+  directionMode: FxMaterialDirectionMode;
   // Visual Velocity
   visualSpeed: number; // 10..250 (%)
   agitation: number; // 0..100
@@ -2842,37 +2686,224 @@ export interface FxSmearConfig {
 export type FxFluidType =
   | 'water'
   | 'lava'
+  | 'plasma'
   | 'blood'
   | 'liquid_energy'
   | 'mud'
   | 'acid'
+  | 'dense_smoke'
   | 'custom';
 
 export type FxFluidEmitterMode = 'splash' | 'stream' | 'wave' | 'geyser' | 'pool';
 
+export type FxFluidScalePreset = 'small_drop' | 'medium_stream' | 'massive_torrent';
+
 export interface FxFluidConfig {
   fluidType: FxFluidType;
   emitterMode: FxFluidEmitterMode;
+  scalePreset?: FxFluidScalePreset;
   density: number; // 15..100
   viscosity: number; // 5..100
+  surfaceTension?: number; // 0..100
+  gravity?: number; // -100..100 (Peso)
+  chaos?: number; // 0..100 (Caos)
   pressure: number; // 10..100
   turbulence: number; // 0..100
   speed: number; // 10..200
   directionDeg: number; // 0..360
+  inertia: number; // 0..100
+  expansion: number; // 0..100
+  contraction: number; // 0..100
   foam: number; // 0..100
   ripple: number; // 0..100
   colors: [string, string, string, string]; // foam/core, light, body, deep
   seed: number;
 }
 
+export type PixelFxSyncMode = 'auto' | 'manual' | 'offline';
+
+export interface PixelFxSyncStatus {
+  mode: PixelFxSyncMode;
+  lastCheckedAt: string | null;
+  latestRemoteVersion: string | null;
+  localVersion: string;
+  remoteCatalogCount: number;
+  newEffectsCount: number;
+  state: 'idle' | 'checking' | 'up_to_date' | 'updated' | 'offline' | 'error';
+  message: string;
+}
+
+export type FxManualToolId =
+  | 'pencil'
+  | 'eraser'
+  | 'fill'
+  | 'color'
+  | 'eyedropper'
+  | 'select_rect'
+  | 'select_ellipse'
+  | 'lasso'
+  | 'move'
+  | 'transform';
+
+export type FxFillMode = 'normal' | 'tolerance' | 'by_color' | 'contiguous' | 'global';
+
 export type FxMaterialPresetId =
-  | 'smoke'
-  | 'fire'
-  | 'electricity'
-  | 'water'
   | 'stone'
+  | 'crystal'
   | 'metal'
-  | 'crystal';
+  | 'earth'
+  | 'sand'
+  | 'ice'
+  | 'water'
+  | 'lava'
+  | 'fire'
+  | 'plasma'
+  | 'energy'
+  | 'electricity'
+  | 'chakra'
+  | 'ki'
+  | 'smoke'
+  | 'fog'
+  | 'vegetation'
+  | 'custom';
+
+export type FxMaterialStructureMode =
+  | 'plates_bevel'
+  | 'smooth_grad'
+  | 'crystalline'
+  | 'fibrous'
+  | 'cellular'
+  | 'fluid_bands';
+
+export type FxIrregularityProfile = 'rounded' | 'jagged' | 'fractured' | 'organic';
+
+export interface FxMaterialStructureParams {
+  plateCount: number; // 2..28 (Número de placas / celdas)
+  protrusion: number; // 0..100 (Saliente de los bloques / relieve)
+  seamContrast: number; // 0..100 (Contraste de juntas / grietas)
+  seamWidth: number; // 0..30 (Anchura de juntas)
+  irregularity: number; // 0..100 (Irregularidad)
+  separationDepth: number; // 0..100 (Profundidad de separación)
+  structureMode: FxMaterialStructureMode;
+  irregularityProfile: FxIrregularityProfile;
+}
+
+export type SmartCanvasMode = 'fixed' | 'smart' | 'adaptive' | 'infinite' | 'custom';
+
+export interface SmartCanvasMetrics {
+  contentX: number;
+  contentY: number;
+  contentW: number;
+  contentH: number;
+  canvasW: number;
+  canvasH: number;
+  freePct: number;
+  hasContent: boolean;
+  touchesEdge: {
+    top: boolean;
+    right: boolean;
+    bottom: boolean;
+    left: boolean;
+  };
+}
+
+export type FxSurfaceOverlayId =
+  | 'moss'
+  | 'cracks'
+  | 'crystals'
+  | 'lava'
+  | 'water'
+  | 'snow'
+  | 'ice'
+  | 'plates'
+  | 'energy'
+  | 'electricity'
+  | 'plasma'
+  | 'custom'
+  | 'grass'
+  | 'mushrooms'
+  | 'surface_fire'
+  | 'frost'
+  | 'surface_smoke';
+
+export type FxSurfaceDistribution = 'uniform' | 'top' | 'bottom' | 'edges' | 'crevices' | 'clusters';
+
+export interface FxSurfaceLayerConfig {
+  id: FxSurfaceOverlayId;
+  label: string;
+  isExtra?: boolean;
+  enabled: boolean;
+  density: number; // 0..100
+  scale: number; // 25..200 (%)
+  intensity: number; // 0..100
+  distribution: FxSurfaceDistribution;
+  depth: number; // 0..100
+  colorPrimary: string;
+  colorSecondary: string;
+  seed: number;
+}
+
+export type FxSurfaceAggregatorId =
+  | 'rocks'
+  | 'dust'
+  | 'sparks'
+  | 'ice'
+  | 'moss'
+  | 'lava'
+  | 'fragments';
+
+export interface FxSurfaceAggregatorItem {
+  id: FxSurfaceAggregatorId;
+  label: string;
+  enabled: boolean;
+  density: number; // 0..100
+  scale: number; // 25..200
+  speed: number; // 10..200
+  color: string;
+}
+
+export interface FxMaterialLightingConfig {
+  keyLightDeg: number; // 0..360
+  rimLight: number; // 0..100
+  glowIntensity: number; // 0..100
+  emission?: number; // 0..100 (Emisión lumínica del núcleo)
+  contrast: number; // 50..180 (%)
+  ambientDistortion: number; // 0..100
+  windLines: number; // 0..100
+  tintColor?: string; // Color adicional de iluminación
+  tintStrength?: number; // 0..100 (%)
+}
+
+export type FxMaterialBaseShape =
+  | 'pillar'
+  | 'block'
+  | 'sphere'
+  | 'flame'
+  | 'aura'
+  | 'bolt'
+  | 'cloud'
+  | 'crystal_cluster';
+
+export type FxEnergyEffectKind = 'ki' | 'chakra' | 'plasma' | 'mana' | 'aura' | 'electricity';
+
+export interface FxMaterialEnergyParams {
+  enabled: boolean;
+  kind: FxEnergyEffectKind;
+  intensity: number; // 0..150
+  vibration: number; // 0..100
+  turbulence: number; // 0..100
+  speed: number; // 10..250
+  expansion: number; // 0..100
+  contraction: number; // 0..100
+}
+
+export type FxMaterialPipelineStage =
+  | 'base'
+  | 'deformers'
+  | 'surfaces'
+  | 'particles'
+  | 'lighting'
+  | 'final';
 
 export interface FxMaterialProfile {
   id: FxMaterialPresetId | string;
@@ -2885,6 +2916,114 @@ export interface FxMaterialProfile {
   glowIntensity: number; // 0..100
   roughness: number; // 0..100
   blendMode: LayerBlendMode;
+}
+
+export interface FxMaterialComposerConfig {
+  enabled: boolean;
+  constructorMode: boolean; // True = generate from materialBaseShape; False = shade & enrich current active FX source
+  activeStage: FxMaterialPipelineStage;
+  materialId: FxMaterialPresetId;
+  baseShape: FxMaterialBaseShape;
+  structure: FxMaterialStructureParams;
+  // Silhouette controls synced cleanly with material composition
+  silhouette: {
+    topWidth: number; // 20..220
+    midWidth: number; // 20..220
+    bottomWidth: number; // 20..220
+    height: number; // 30..200
+    thickness: number; // 30..200
+  };
+  rotX: number; // -180..180
+  rotY: number; // -180..180
+  rotZ: number; // -180..180
+  densityControls?: {
+    amount: number; // 0..150
+    coverage: number; // 0..150
+    distributionSpread: number; // 0..150
+  };
+  depthControls?: {
+    relief: number; // 0..150
+    visualVolume: number; // 0..150
+    thickness: number; // 30..200
+  };
+  rotations?: {
+    materialDeg: number; // -180..180
+    surfaceDeg: number; // -180..180
+    detailsDeg: number; // -180..180
+    layersDeg: number; // -180..180
+  };
+  organicMode: boolean;
+  directionMode: FxMaterialDirectionMode;
+  freeAngleDeg: number; // 0..360
+  energy: FxMaterialEnergyParams;
+  surfaces: FxSurfaceLayerConfig[];
+  aggregators: FxSurfaceAggregatorItem[];
+  particles: {
+    enabled: boolean;
+    count: number; // 0..80
+    size: number; // 1..6
+    speed: number; // 10..200
+    color: string;
+  };
+  lighting: FxMaterialLightingConfig;
+  restyleBaseMaterial?: boolean;
+  palettePolicy?: FxPalettePolicyConfig;
+  seed: number;
+}
+
+export type FxPaletteMode = 'free' | 'adapt' | 'strict' | 'custom';
+
+export type FxPaletteSource = 'project' | 'character' | 'stage' | 'custom_list';
+
+export interface FxPaletteHistoryEntry {
+  id: string;
+  kind: 'original' | 'modified' | 'variation';
+  label: string;
+  colors: string[];
+  mode: FxPaletteMode;
+  createdAt: number;
+}
+
+export type FxPresetPaletteId =
+  | 'pixel_art_clasico'
+  | 'nes'
+  | 'game_boy'
+  | 'snes'
+  | 'genesis'
+  | 'cps1'
+  | 'cps2'
+  | 'neo_geo'
+  | 'metal_slug'
+  | 'kof'
+  | 'garou'
+  | 'darkstalkers'
+  | 'guilty_gear'
+  | 'anime'
+  | 'fuego'
+  | 'agua'
+  | 'electricidad'
+  | 'plasma'
+  | 'hielo'
+  | 'personalizada';
+
+export interface FxCustomPaletteEntry {
+  id: string;
+  name: string;
+  colors: string[];
+  presetId?: FxPresetPaletteId;
+  createdAt: string;
+}
+
+export interface FxPalettePolicyConfig {
+  conserveCurrentPalette: boolean;
+  inheritProjectPalette: boolean;
+  mode: FxPaletteMode;
+  customSource: FxPaletteSource;
+  customColors: string[];
+  selectedPresetId?: FxPresetPaletteId;
+  originalPalette?: string[];
+  paletteHistory?: FxPaletteHistoryEntry[];
+  activeHistoryId?: string;
 }
 
 export type FxLabModuleType =
@@ -2924,12 +3063,61 @@ export interface FxLabModule {
   offsetX: number; // -50..50 (%)
   offsetY: number; // -50..50 (%)
   seed: number;
+  amplitude?: number; // 15..200 (%)
+  widthPct?: number; // 20..200 (%)
+  dispersion?: number; // 0..100 (%)
+  shapeVariant?: 'auto' | 'sharp' | 'organic' | 'ring' | 'spiral';
+}
+
+export type PixelFxUnifiedCategory =
+  | 'explosiones'
+  | 'impactos'
+  | 'fuego'
+  | 'hielo'
+  | 'electricidad'
+  | 'plasma'
+  | 'energia'
+  | 'chakra'
+  | 'auras'
+  | 'humo'
+  | 'agua'
+  | 'viento'
+  | 'naturaleza'
+  | 'magia'
+  | 'proyectiles'
+  | 'personalizados';
+
+export type PixelFxEngineMode = 'auto' | 'pixelfx' | 'fallback';
+
+export interface PixelFxRecipeOptions {
+  effectId: string;
+  palette?: string[];
+  seed?: number;
+  lightStrength?: number;
+  flip?: boolean;
+  angleDeg?: number;
+  scalePct?: number;
+  speedMultiplier?: number;
+  engineMode?: PixelFxEngineMode;
+  autoExpandCanvas?: boolean;
+  tags?: string[];
+  unifiedCategory?: PixelFxUnifiedCategory;
 }
 
 export interface EditableFxRecipe {
   id: string;
   name: string;
-  source: 'generator' | 'lab' | 'aura' | 'particles' | 'rocks' | 'smears' | 'fluids' | 'imported' | 'manual';
+  source:
+    | 'generator'
+    | 'lab'
+    | 'aura'
+    | 'particles'
+    | 'rocks'
+    | 'smears'
+    | 'fluids'
+    | 'pixelfx'
+    | 'imported'
+    | 'manual';
   origin?: FxOriginTag;
   createdAt: string;
   generatorConfig?: FxGeneratorConfig;
@@ -2946,16 +3134,85 @@ export interface EditableFxRecipe {
   rockClusters?: FxRockCluster[];
   smearConfig?: FxSmearConfig;
   fluidConfig?: FxFluidConfig;
+  pixelFxConfig?: PixelFxRecipeOptions;
   materialProfile?: FxMaterialProfile;
+  materialComposer?: FxMaterialComposerConfig;
+  palettePolicy?: FxPalettePolicyConfig;
+  movementConfig?: FxMovementConfig;
   customFrames?: (string | null)[][][];
 }
+
+export interface FxMovementConfig {
+  // Master toggles
+  lockMovement: boolean; // Freezes all floating, oscillation, tremor, turbulence, and displacement
+  stabilizeCenter: boolean; // Anchors centroid across frames to cancel unintended native bounding drift
+
+  // Directional & spatial axes (-100..100 for signed, 0..100 for random)
+  vertical: number;
+  horizontal: number;
+  radial: number;
+  orbital: number;
+  random: number;
+
+  // Oscillation
+  oscillationEnabled: boolean;
+  oscillationAmplitude: number; // 0..100 (px amplitude factor)
+  oscillationFrequency: number; // 10..400 (%)
+  oscillationIntensity: number; // 0..100 (%)
+
+  // Float
+  floatEnabled: boolean;
+  floatHeight: number; // 0..100
+  floatSpeed: number; // 10..400 (%)
+  floatCycle: number; // 0..360 (phase offset deg)
+
+  // Tremor
+  tremorEnabled: boolean;
+  tremorStrength: number; // 0..100
+  tremorDirectionDeg: number; // 0..360 (0 = omni/isotropic, >0 = biased angle)
+  tremorSpeed: number; // 10..400 (%)
+
+  // Turbulence
+  turbulenceEnabled: boolean;
+  turbulenceIntensity: number; // 0..100
+  turbulenceScale: number; // 10..200 (%)
+  turbulenceInfluence: number; // 0..100 (%)
+
+  seed: number;
+}
+
+export type FxLibraryPrimaryCategory =
+  | 'impactos'
+  | 'explosiones'
+  | 'energia'
+  | 'auras'
+  | 'proyectiles'
+  | 'humo'
+  | 'fluidos'
+  | 'electricidad'
+  | 'fuego'
+  | 'hielo'
+  | 'personalizados';
 
 export interface FxLibraryPreset {
   id: string;
   name: string;
-  category: FxEffectType | 'lab' | 'aura' | 'particles' | 'rocks' | 'smears' | 'fluids' | 'imported' | 'manual';
+  category:
+    | FxEffectType
+    | 'lab'
+    | 'aura'
+    | 'particles'
+    | 'rocks'
+    | 'smears'
+    | 'fluids'
+    | 'pixelfx'
+    | 'imported'
+    | 'manual';
+  primaryCategory?: FxLibraryPrimaryCategory;
+  subcategory?: string;
   origin?: FxOriginTag;
   createdAt: string;
+  tags?: string[];
   recipe: EditableFxRecipe;
 }
 
@@ -3046,6 +3303,7 @@ export type StageBuilderRole =
 export type TileCategoryId =
   | 'suelo'
   | 'pared'
+  | 'techo'
   | 'escalera'
   | 'cesped'
   | 'tierra'
@@ -3059,11 +3317,12 @@ export type TileCategoryId =
   | 'interior'
   | 'exterior'
   | 'edificios'
-  | 'decoracion';
+  | 'decoracion'
+  | 'personalizado';
 
 export type TileToolMode = 'draw' | 'place' | 'replace' | 'erase' | 'select';
 
-export type TilePaintPatternMode = 'single' | 'area' | 'repeat' | 'smart_fill';
+export type TilePaintPatternMode = 'single' | 'multi' | 'area' | 'repeat' | 'smart_fill';
 
 export interface TileItem {
   id: string;
@@ -3103,6 +3362,8 @@ export interface TileToolConfig {
   tileSize: number; // 8, 16, 24, 32, 48, 64
   activeTilesetId: string;
   activeTileId: string;
+  multiTileIds?: string[];
+  multiCols?: number;
 }
 
 export type FightingGameProfileId =
@@ -3198,19 +3459,224 @@ export interface StudioGeneratedLayerCommitPayload {
   subLayers: StudioGeneratedLayerSpec[];
 }
 
+export type HudFormatPresetId =
+  | '4_3_640'
+  | '4_3_800'
+  | '4_3_1024'
+  | '16_9_1280'
+  | '16_9_1600'
+  | '16_9_1920'
+  | '21_9_2560'
+  | '21_9_3440'
+  | 'custom';
+
+export type HudLayoutPresetId =
+  | 'kof'
+  | 'street_fighter'
+  | 'garou'
+  | 'guilty_gear'
+  | 'darkstalkers';
+
 export type StageBuilderSectionId =
-  | 'perspectiva'
-  | 'tilesets'
-  | 'objetos'
   | 'prop_builder'
+  | 'tilesets'
   | 'modular'
   | 'parallax'
-  | 'decoracion'
-  | 'guias'
-  | 'biblioteca';
+  | 'decoracion';
 
-export type StageObjectPresetId = 'door' | 'bench' | 'window' | 'crate' | 'column' | 'canvas_sprite';
-export type StagePropPresetId = 'tree' | 'rock' | 'vehicle' | 'lamp' | 'table' | 'barrel' | 'door';
+export type PropOrthoViewId = 'front' | 'back' | 'right' | 'left' | 'top' | 'bottom';
+
+export type PropCameraPresetId =
+  | 'front'
+  | 'back'
+  | 'right'
+  | 'left'
+  | 'top'
+  | 'bottom'
+  | 'three_quarter_left'
+  | 'three_quarter_right'
+  | 'three_quarter_back_left'
+  | 'three_quarter_back_right'
+  | 'free';
+
+export type PropViewCubeTargetId = Exclude<PropCameraPresetId, 'free'>;
+
+export type PropEditTool = 'paint' | 'extrude' | 'erase' | 'eyedropper';
+
+export type PropVolumeProfileId = 'flat' | 'bevel' | 'rounded' | 'symmetric';
+
+export interface PropMultiViewBundle {
+  front: (string | null)[][];
+  side: (string | null)[][];
+  threeQuarter: (string | null)[][];
+  back?: (string | null)[][];
+  top?: (string | null)[][];
+}
+
+export interface PropVoxelModel {
+  id: string;
+  name: string;
+  presetId: StagePropPresetId | 'custom' | 'canvas_sprite';
+  size: number; // Max dimension (backward compatible cubic baseline)
+  sizeX?: number; // Internal Prop Builder workspace width
+  sizeY?: number; // Internal Prop Builder workspace height
+  sizeZ?: number; // Internal Prop Builder workspace depth
+  voxels: (string | null)[][][];
+  outlineColor: string;
+  volumeProfile?: PropVolumeProfileId;
+  volumeThickness?: number;
+}
+
+export type PropShadingMode = 'unlit' | 'flat' | 'directional';
+
+export interface Prop25DRenderOptions {
+  pixelPerfect?: boolean;
+  visualSmoothing?: boolean;
+  shadingMode?: PropShadingMode;
+  lightYawDeg?: number;
+  lightPitchDeg?: number;
+  showOutline?: boolean;
+  showFloorGrid?: boolean;
+  zoom?: number;
+}
+
+export type FightingControlActionId =
+  | 'moveLeft'
+  | 'moveRight'
+  | 'jump'
+  | 'crouch'
+  | 'guard'
+  | 'lightAttack'
+  | 'mediumAttack'
+  | 'heavyAttack'
+  | 'special'
+  | 'hyper'
+  | 'dash';
+
+export type FightingAnimSlotCategory = 'base' | 'attacks' | 'specials';
+
+export type FightingAnimSlotId =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'crouch'
+  | 'guard'
+  | 'taking_damage'
+  | 'intro'
+  | 'win'
+  | 'lose'
+  | 'normal_1'
+  | 'normal_2'
+  | 'normal_3'
+  | 'normal_4'
+  | 'normal_5'
+  | 'normal_6'
+  | 'normal_7'
+  | 'normal_8'
+  | 'normal_9'
+  | 'normal_10'
+  | 'normal_11'
+  | 'normal_12'
+  | 'normal_13'
+  | 'normal_14'
+  | 'ground_1'
+  | 'ground_2'
+  | 'ground_3'
+  | 'ground_4'
+  | 'ground_5'
+  | 'ground_6'
+  | 'air_1'
+  | 'air_2'
+  | 'air_3'
+  | 'air_4'
+  | 'air_5'
+  | 'air_6'
+  | 'crouch_hit_1'
+  | 'crouch_hit_2'
+  | 'special_1'
+  | 'special_2'
+  | 'special_3'
+  | 'special_4'
+  | 'projectile_1'
+  | 'hyper_1';
+
+export interface FightingCustomInputBinding {
+  id: string;
+  label: string;
+  key: string;
+  slotId: FightingAnimSlotId;
+}
+
+export interface FightingControlBindings {
+  moveLeft: string;
+  moveRight: string;
+  jump: string;
+  crouch: string;
+  guard: string;
+  lightAttack: string;
+  mediumAttack: string;
+  heavyAttack: string;
+  special: string;
+  hyper: string;
+  dash: string;
+  customInputs: FightingCustomInputBinding[];
+}
+
+export interface FightingResolvedAnimMapping {
+  slotId: FightingAnimSlotId;
+  slotLabel: string;
+  category: FightingAnimSlotCategory;
+  subGroupLabel: string;
+  assignedSourceName: string | null;
+  assignedGroupId: string | null;
+  assignedType: 'auto_group' | 'manual_override' | 'unassigned';
+  frameIndices: number[];
+}
+
+export type FightingJumpDirection = 'vertical' | 'forward' | 'backward';
+export type FightingMovementPresetId = 'kof' | 'street_fighter' | 'guilty_gear' | 'darkstalkers' | 'custom';
+
+export interface FightingMovementConfig {
+  walkSpeed: number;
+  runSpeed: number;
+  backDashSpeed: number;
+  jumpHeight: number;
+  airSpeed: number;
+  forwardJumpSpeed: number;
+  backwardJumpSpeed: number;
+  gravity: number;
+  enableForwardDash: boolean;
+  enableBackDash: boolean;
+  enableAirDash: boolean;
+  enableDoubleJump: boolean;
+  enableShortHop: boolean;
+  enableSuperJump: boolean;
+  enableFastFall: boolean;
+  showTrajectoryPreview: boolean;
+}
+
+export type StageObjectPresetId =
+  | 'barrel'
+  | 'tree'
+  | 'door'
+  | 'bench'
+  | 'window'
+  | 'crate'
+  | 'column'
+  | 'canvas_sprite';
+export type StagePropPresetId =
+  | 'crate'
+  | 'barrel'
+  | 'tree'
+  | 'rock'
+  | 'vehicle'
+  | 'lamp'
+  | 'table'
+  | 'door'
+  | 'bench'
+  | 'column'
+  | 'empty';
 
 export interface Stage25DBoxPart {
   id: string;
@@ -3254,7 +3720,8 @@ export type ModularBlockKind =
   | 'roof'
   | 'stairs'
   | 'floor'
-  | 'wall';
+  | 'wall'
+  | 'custom';
 
 export interface ModularPlacedBlock {
   id: string;
@@ -3262,6 +3729,32 @@ export interface ModularPlacedBlock {
   gy: number;
   kind: ModularBlockKind;
   colorHex?: string;
+  customLabel?: string;
+  customPixels?: (string | null)[][];
+  sourceType?: 'tile' | 'library' | 'prop_builder';
+}
+
+export interface StageDecorationInstance {
+  id: string;
+  name: string;
+  sourceLabel: string;
+  pixels: (string | null)[][];
+  x: number;
+  y: number;
+  scale: number;
+  rotationDeg: number;
+  flipX: boolean;
+  flipY: boolean;
+}
+
+export interface ParallaxPlaneCustomElement {
+  id: string;
+  planeId: 'muy_lejano' | 'lejano' | 'medio' | 'cercano' | 'primer_plano';
+  name: string;
+  sourceKind: string;
+  pixels: (string | null)[][];
+  offsetX: number;
+  offsetY: number;
 }
 
 export type StageLibraryCategory = 'objetos' | 'props' | 'tiles' | 'escenarios' | 'componentes';
@@ -3279,32 +3772,8 @@ export interface StageLibraryItem {
 }
 
 // =========================================================
-// SYSTEM 14: INTELLIGENT MULTI-FRAME DUMMIE TRACKING & PROPORTIONS
+// SYSTEM 14: INTELLIGENT MULTI-FRAME TRACKING
 // =========================================================
-export type DummieProportionPresetId =
-  | 'adult_human'
-  | 'child'
-  | 'chibi'
-  | 'anime'
-  | 'neogeo'
-  | 'cartoon'
-  | 'beast'
-  | 'creature'
-  | 'quadruped'
-  | 'robot'
-  | 'custom';
-
-export interface DummieBodyProportions {
-  presetId: DummieProportionPresetId;
-  torsoWidth: number; // 0.5..2.0
-  pelvisWidth: number; // 0.5..2.0
-  legLength: number; // 0.45..1.85
-  armLength: number; // 0.45..1.85
-  headScale: number; // 0.5..2.2
-  handScale: number; // 0.5..2.2
-  footScale: number; // 0.5..2.2
-}
-
 export type TrackedBodyPartId =
   | 'head'
   | 'neck'
@@ -3355,13 +3824,12 @@ export interface FrameTrackingReport {
   summary: string;
 }
 
-export interface PoseCandidateSolution {
+export interface ReferenceCandidateSolution {
   id: 'A' | 'B' | 'C';
   title: string;
   strategy: string;
   confidence: number;
   landmarks: Partial<Record<ReferenceLandmarkId, { x: number; y: number }>>;
-  pose: DummiePose;
   previewNote: string;
 }
 

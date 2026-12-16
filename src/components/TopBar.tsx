@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { PixelClashLogoIcon } from './PixelClashLogoIcon';
 import { getDesktopBridge } from '../utils/desktopBridge';
+import { ProjectWorkMode, WorkModeVisualPreferences } from '../types';
+import { WORK_MODES_REGISTRY, normalizeProjectWorkMode } from '../utils/workModesEngine';
 
 export interface TopBarDocumentTab {
   id: string;
@@ -40,6 +42,9 @@ interface TopBarProps {
   onGoToHomeScreen?: () => void;
   openDocumentsCount?: number;
   embeddedInDock?: boolean;
+  workMode?: ProjectWorkMode;
+  workModeVisualPrefs?: WorkModeVisualPreferences;
+  onOpenWorkModePanel?: () => void;
   // Integrated Custom Window Frame props
   openDocuments?: TopBarDocumentTab[];
   activeDocumentId?: string;
@@ -69,6 +74,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onGoToHomeScreen,
   openDocumentsCount = 1,
   embeddedInDock = false,
+  workMode,
+  workModeVisualPrefs,
+  onOpenWorkModePanel,
   openDocuments = [],
   activeDocumentId,
   showIntegratedTabs = true,
@@ -82,6 +90,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onToggleMaximizeWindow,
   onCloseApplicationWindow,
 }) => {
+  const normalizedMode = workMode ? normalizeProjectWorkMode(workMode) : undefined;
+  const modeDef = normalizedMode ? WORK_MODES_REGISTRY[normalizedMode] : undefined;
+  const showModeBadge = Boolean(
+    modeDef && (workModeVisualPrefs ? workModeVisualPrefs.changeVisualElementsWithMode : true)
+  );
   const [draggedTabId, setDraggedTabId] = useState<string | null>(null);
   const activeDoc =
     openDocuments.find((d) => d.id === activeDocumentId) || openDocuments[0] || null;
@@ -113,7 +126,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       }
       style={{
         backgroundColor: 'var(--studio-bg-header)',
-        borderColor: 'var(--studio-border)',
+        borderColor: showModeBadge ? 'var(--studio-accent)' : 'var(--studio-border)',
         color: 'var(--studio-text)',
       }}
     >
@@ -143,6 +156,22 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             <Home className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>Inicio</span>
+          </button>
+        )}
+
+        {showModeBadge && modeDef && (
+          <button
+            type="button"
+            onClick={onOpenWorkModePanel}
+            title={`Estudio activo: ${modeDef.label} · Clic para cambiar o ajustar el modo de trabajo`}
+            className="hidden md:flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10px] font-bold tracking-wide uppercase shrink-0 whitespace-nowrap transition-colors hover:opacity-90 cursor-pointer"
+            style={{
+              backgroundColor: 'var(--studio-accent-soft)',
+              borderColor: 'var(--studio-accent)',
+              color: 'var(--studio-text)',
+            }}
+          >
+            <span>{modeDef.label}</span>
           </button>
         )}
 
