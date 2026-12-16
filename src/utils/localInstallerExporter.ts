@@ -1059,14 +1059,23 @@ jobs:
           workspaces: src-tauri
 
       - name: Instalar dependencias de empaquetado Tauri v2
+        shell: pwsh
         run: |
-          npm install --legacy-peer-deps
-          npm install --save-dev --legacy-peer-deps @tauri-apps/cli@^2.2.0
+          if (Test-Path package-lock.json) { Remove-Item package-lock.json -Force }
+          npm install --legacy-peer-deps --include=optional --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --no-save --legacy-peer-deps --include=optional --no-audit --no-fund @tauri-apps/cli@^2.2.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar frontend (Vite)
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run build -- --base=./
 
       - name: Compilar aplicación Rust y generar Instaladores Windows (.EXE y .MSI)
-        run: |
-          npx vite build --base=./
-          npx tauri build --bundles nsis,msi
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npx tauri build --bundles nsis,msi
 
       - name: Publicar instaladores finales (.EXE y .MSI)
         uses: actions/upload-artifact@v4
